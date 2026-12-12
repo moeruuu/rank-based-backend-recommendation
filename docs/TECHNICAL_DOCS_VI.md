@@ -683,7 +683,8 @@ và `docs/benchmark-dataset.md` (bộ sinh dữ liệu, chi phí, giới hạn).
     feature giữa hai ứng viên **cùng mạch**, nên không bị scale fidelity chi phối.
     Cặp có gap dưới `min_gap` bị bỏ (nhãn không phân biệt được thì không dạy gì).
 -   **Quyết định dependency:** không thêm scikit-learn/LightGBM. Mô hình học hiện tại chỉ
-    cần numpy, nên `requirements.txt` không đổi.
+    cần numpy; `requirements.txt` chỉ được sửa encoding (UTF-16 → UTF-8) và bổ sung
+    matplotlib vì `tao_bieu_do_do_an.py` cần mà file chưa khai báo.
 
 ### 15.6. Kết quả thực nghiệm
 
@@ -725,6 +726,19 @@ Model B 0,133 [−0,081; 0,358]; pairwise logistic 0,328 [0,030; 0,586].
     LSTM/Transformer — gate của protocol là vượt physics baseline rõ ràng trước khi tăng
     độ phức tạp mô hình.
 
+**Ablation feature** (`--ablation`, `data/benchmark/ablation.csv`): bỏ `t1`/`t2` cho
+0,864 thay vì 0,868 (CI chồng lấn) → hai cột metadata không đóng góp gì, nên bỏ hẳn.
+Bộ `circuit_only` cho Spearman **−0,084**, tức mô hình chỉ thấy mạch thì không xếp hạng
+được thiết bị — đây là kiểm tra chống leakage và nó pass. `device_only` (0,862) ≈
+`physics_only` (0,870) ≈ full 24 feature (0,868): thông tin nằm ở calibration thiết bị,
+feature cấu trúc mạch không thêm gì, và bộ 7 feature là đủ.
+
+**Learning curve** (`--learning-curve 50,100,300,672`,
+`data/benchmark/learning_curve.csv`): 56 cặp → 0,722; 112 → 0,855; 308 → 0,865;
+672 → 0,868. Đường cong **bão hoà quanh 110–300 cặp**, thêm mẫu sau đó không cải thiện.
+Trả lời định lượng cho câu hỏi quy mô: nút cổ chai là độ phân giải nhãn và chất lượng
+feature, không phải số dòng dữ liệu.
+
 ### 15.7. Cách chạy
 
 ```bash
@@ -750,7 +764,7 @@ python -m scripts.run_benchmark_eval
 |----------|----------|
 | `data/results/*.csv` | nhãn tie-aware, metric từng mạch + CI (pipeline 40 cặp) |
 | `data/benchmark/calibration/*.csv` | calibration của 28 thiết bị, cùng schema `data/calibration` |
-| `data/benchmark/circuits/`, `transpiled/` | 24 mạch .qpy + mạch đã transpile theo từng họ thiết bị |
+| `data/benchmark/circuits/`, `transpiled/` | 24 mạch .qpy + 672 mạch đã transpile, một file cho mỗi (mạch, thiết bị) |
 | `data/benchmark/devices.json` | spec đầy đủ của từng thiết bị (topology, lỗi, t1/t2, seed, kind) |
 | `data/benchmark/ground_truth.csv` | nhãn tie-aware cho 672 cặp |
 | `data/benchmark/features.csv` | bảng feature 672 cặp × 35 cột (24 feature + id/nhãn) |
@@ -783,10 +797,9 @@ phải đánh số lại.
     hoặc listwise loss; hiện model chỉ học từ chênh lệch cặp nên bỏ qua độ lớn tuyệt đối.
 3. **Test B yếu**: cần kiểm tra xem thiếu relaxation/crosstalk trong thiết bị tổng hợp
     có phải nguyên nhân, bằng cách thêm nhiễu phi-depolarizing rồi đo lại transfer.
-4. **Learning curve** theo số cặp (50 / 100 / 300 / 672) chưa vẽ — đây là số liệu trả lời
-    trực tiếp "cần bao nhiêu dữ liệu cho mô hình học".
-5. **`t1`/`t2` là metadata**: mô hình dùng chúng làm feature sẽ học một tín hiệu không có
-    trong quá trình sinh nhãn; nên bỏ khỏi feature set hoặc mô phỏng relaxation thật.
-6. Chỉ sau khi vượt được các mục trên mới nên thử LSTM/Transformer, dùng
-    `physics.layer_tokens()` làm đầu vào chuỗi.
+4. **`t1`/`t2` đã được ablation xác nhận vô dụng** (0,868 → 0,864 khi bỏ). Việc còn lại
+    là xoá hẳn khỏi `FEATURE_COLUMNS`; hoặc giữ lại nhưng phải mô phỏng relaxation thật
+    cho thiết bị tổng hợp thì chúng mới có ý nghĩa.
+5. Chỉ sau khi vượt được các mục trên mới nên thử LSTM/Transformer, dùng
+    `physics.layer_tokens()` làm đầu vào chuỗi (hàm và test đã có, chưa mô hình nào gọi).
 -   **Hướng phát triển tiếp theo:** [Điền.]

@@ -1,15 +1,19 @@
 
+import argparse
 import ast
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
 from qiskit import qpy
 
-from src.benchmark.physics import layer_quality
-
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# Allow the documented `python src/models/model_b.py` as well as `python -m src.models.model_b`.
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.benchmark.physics import layer_quality
 
 GATE_FILE = PROJECT_ROOT / "data/calibration/gate_calibration.csv"
 TRANSPILED_DIR = PROJECT_ROOT / "data/transpiled"
@@ -18,8 +22,8 @@ OUTPUT_DIR = PROJECT_ROOT / "data/processed"
 OUTPUT_FILE = OUTPUT_DIR / "model_b_scores.csv"
 
 
-def load_gate_calibration():
-    df = pd.read_csv(GATE_FILE)
+def load_gate_calibration(gate_file=GATE_FILE):
+    df = pd.read_csv(gate_file)
 
     calibration = {}
 
@@ -44,12 +48,13 @@ def load_gate_calibration():
     return calibration
 
 
-def load_transpiled_circuits():
-    circuit_files = sorted(TRANSPILED_DIR.glob("*.qpy"))
+def load_transpiled_circuits(directory=TRANSPILED_DIR):
+    directory = Path(directory)
+    circuit_files = sorted(directory.glob("*.qpy"))
 
     if not circuit_files:
         raise FileNotFoundError(
-            f"No QPY files found in {TRANSPILED_DIR}"
+            f"No QPY files found in {directory}"
         )
 
     circuits = {}
@@ -82,11 +87,20 @@ def calculate_layer_error(circuit, backend_name, calibration):
     return layer_quality(circuit, error_of)
 
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Model B: layer-aware quality metric")
+    parser.add_argument("--gate-file", default=str(GATE_FILE))
+    parser.add_argument("--transpiled-dir", default=str(TRANSPILED_DIR))
+    parser.add_argument("--output", default=str(OUTPUT_FILE))
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     print("========== MODEL B STARTED ==========")
 
-    calibration = load_gate_calibration()
-    circuits = load_transpiled_circuits()
+    calibration = load_gate_calibration(args.gate_file)
+    circuits = load_transpiled_circuits(args.transpiled_dir)
 
     print("Calibration records:", len(calibration))
     print("Transpiled circuits:", len(circuits))
@@ -129,8 +143,9 @@ def main():
 
     df = df.sort_values(["circuit_id", "rank"])
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    df.to_csv(OUTPUT_FILE, index=False)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(output, index=False)
 
     print("\n========== MODEL B SUMMARY ==========")
     print("Total predictions:", len(df))
@@ -150,7 +165,7 @@ def main():
             ].to_string(index=False)
         )
 
-    print("\nCSV saved to:", OUTPUT_FILE)
+    print("\nCSV saved to:", args.output)
     print("Model B completed successfully!")
 
 

@@ -1,18 +1,22 @@
 
+import argparse
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
 from qiskit import qpy
-
-from src.benchmark.physics import gate_success
-
 
 # ==========================================
 # 1. PROJECT PATHS
 # ==========================================
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# Allow the documented `python src/models/model_a.py` as well as `python -m src.models.model_a`.
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.benchmark.physics import gate_success
 
 GATE_FILE = PROJECT_ROOT / "data/calibration/gate_calibration.csv"
 TRANSPILED_DIR = PROJECT_ROOT / "data/transpiled"
@@ -27,9 +31,9 @@ OUTPUT_FILE = OUTPUT_DIR / "model_a_scores.csv"
 # 2. LOAD CALIBRATION DATA
 # ==========================================
 
-def load_gate_calibration():
+def load_gate_calibration(gate_file=GATE_FILE):
 
-    df = pd.read_csv(GATE_FILE)
+    df = pd.read_csv(gate_file)
 
     calibration = {}
 
@@ -79,15 +83,17 @@ def calculate_success_probability(
 # 4. LOAD TRANSPILED CIRCUITS
 # ==========================================
 
-def load_transpiled_circuits():
+def load_transpiled_circuits(directory=TRANSPILED_DIR):
+
+    directory = Path(directory)
 
     circuit_files = sorted(
-        TRANSPILED_DIR.glob("*.qpy")
+        directory.glob("*.qpy")
     )
 
     if not circuit_files:
         raise FileNotFoundError(
-            f"No QPY files found in {TRANSPILED_DIR}"
+            f"No QPY files found in {directory}"
         )
 
     circuits = {}
@@ -117,12 +123,22 @@ def load_transpiled_circuits():
 # 5. RUN MODEL A
 # ==========================================
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Model A: gate-level success probability")
+    parser.add_argument("--gate-file", default=str(GATE_FILE))
+    parser.add_argument("--transpiled-dir", default=str(TRANSPILED_DIR))
+    parser.add_argument("--output", default=str(OUTPUT_FILE))
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+
+    args = parse_args(argv)
 
     print("========== MODEL A STARTED ==========")
 
-    calibration = load_gate_calibration()
-    circuits = load_transpiled_circuits()
+    calibration = load_gate_calibration(args.gate_file)
+    circuits = load_transpiled_circuits(args.transpiled_dir)
 
     print("Calibration records:", len(calibration))
     print("Transpiled circuits:", len(circuits))
@@ -171,7 +187,9 @@ def main():
         ["circuit_id", "rank"]
     )
 
-    df.to_csv(OUTPUT_FILE, index=False)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(output, index=False)
 
     print("\n========== MODEL A SUMMARY ==========")
     print("Total predictions:", len(df))
@@ -194,7 +212,7 @@ def main():
             ].to_string(index=False)
         )
 
-    print("\nCSV saved to:", OUTPUT_FILE)
+    print("\nCSV saved to:", args.output)
     print("\nModel A completed successfully!")
 
 

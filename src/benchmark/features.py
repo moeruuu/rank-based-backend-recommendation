@@ -117,7 +117,7 @@ def build_feature_table(benchmark_dir: str | Path = "data/benchmark") -> pd.Data
             raise ValueError(f"No circuit features for {label.circuit_id}")
         static = static.iloc[0]
 
-        transpiled_path = root / "transpiled" / f"{label.circuit_id}__{spec.family}.qpy"
+        transpiled_path = root / "transpiled" / f"{label.circuit_id}__{spec.name}.qpy"
         if not transpiled_path.exists():
             raise FileNotFoundError(f"Missing transpiled circuit: {transpiled_path}")
         from qiskit import qpy

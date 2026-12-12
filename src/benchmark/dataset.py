@@ -157,27 +157,32 @@ def write_transpiled(circuits: Sequence[CircuitSpec], devices: Sequence[DeviceSp
                      directory: str | Path, optimization_level: int = 1) -> dict[str, Path]:
     """Transpile each circuit once per device family, unmeasured, like ``data/transpiled``.
 
-    Physics scores (Model A / Model B) are computed from these files, so they must
-    use the same layout and optimisation level as the simulation.
+    Devices of one family share a topology, so the compiled circuit is identical for
+    them; it is written once per device name anyway, so the legacy Model A / Model B
+    scripts (which split the file stem on ``__``) see all 28 devices and not just the
+    four families.
     """
     from qiskit import qpy, transpile
 
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
-    families = sorted({device.family for device in devices})
+    by_family: dict[str, list[str]] = {}
+    for device in devices:
+        by_family.setdefault(device.family, []).append(device.name)
     written = {}
     for spec in circuits:
         circuit = build_circuit(spec)
-        for family in families:
+        for family, names in sorted(by_family.items()):
             backend = real_backend(family)
             if circuit.num_qubits > backend.num_qubits:
                 continue
             compiled = transpile(circuit, backend=backend, optimization_level=optimization_level,
                                  seed_transpiler=42)
-            path = target / f"{spec.circuit_id}__{family}.qpy"
-            with path.open("wb") as stream:
-                qpy.dump(compiled, stream)
-            written[f"{spec.circuit_id}__{family}"] = path
+            for name in names:
+                path = target / f"{spec.circuit_id}__{name}.qpy"
+                with path.open("wb") as stream:
+                    qpy.dump(compiled, stream)
+                written[f"{spec.circuit_id}__{name}"] = path
     return written
 
 
