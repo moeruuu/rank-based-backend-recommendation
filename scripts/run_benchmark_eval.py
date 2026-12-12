@@ -42,11 +42,19 @@ BASELINES = {
 FEATURE_SETS = {
     "full": tuple(FEATURE_COLUMNS),
     "with_t1_t2": tuple(FEATURE_COLUMNS) + tuple(METADATA_COLUMNS),
+    "with_interactions": tuple(FEATURE_COLUMNS) + (
+        "gates_x_1q", "twoq_x_2q", "depth_x_2q", "qubits_x_readout",
+        "log_2q_over_1q", "layers_per_gate"),
     "circuit_only": CIRCUIT_FEATURES,
     "device_only": DEVICE_FEATURES,
     "physics_only": PHYSICS_FEATURES + BASELINE_FEATURES,
     "no_physics": CIRCUIT_FEATURES + DEVICE_FEATURES + BASELINE_FEATURES,
 }
+
+INTERACTION_COLUMNS = ("gates_x_1q", "twoq_x_2q", "depth_x_2q", "qubits_x_readout",
+                       "log_2q_over_1q", "layers_per_gate")
+
+FUSION_ALPHAS = (0.0, 0.25, 0.5, 0.75, 1.0)
 
 # Label each model is trained on: the pairwise model compares fidelities directly,
 # the listwise one needs the tie-aware relevance so tied devices share the mass.
@@ -58,6 +66,42 @@ LEARNED_MODELS = {
 
 def family_of(circuit_id: str) -> str:
     return circuit_id.split("_")[0]
+
+
+def add_interactions(table: pd.DataFrame) -> pd.DataFrame:
+    """Circuit x device cross terms.
+
+    The aggregate features are additive by nature: a model can learn "more gates is
+    worse" and "higher error is worse" but not "this circuit punishes two-qubit error
+    more than that one", which is exactly the effect a ranking has to capture.
+    """
+    table = table.copy()
+    table["gates_x_1q"] = table["gate_count"] * table["mean_1q_error"]
+    table["twoq_x_2q"] = table["transpiled_two_qubit_gates"] * table["mean_2q_error"]
+    table["depth_x_2q"] = table["depth"] * table["max_2q_error"]
+    table["qubits_x_readout"] = table["num_qubits"] * table["mean_readout_error"]
+    table["log_2q_over_1q"] = np.log(table["mean_2q_error"] / table["mean_1q_error"])
+    table["layers_per_gate"] = table["num_layers"] / table["gate_count"]
+    return table
+
+
+def zscore_within(scores: np.ndarray, groups: np.ndarray) -> np.ndarray:
+    """Standardise a score inside each circuit, so two models can be blended."""
+    result = np.zeros(len(scores), dtype=float)
+    for group in np.unique(groups):
+        mask = groups == group
+        block = np.asarray(scores, dtype=float)[mask]
+        spread = block.std()
+        result[mask] = (block - block.mean()) / (spread if spread > 0 else 1.0)
+    return result
+
+
+def fuse(learned: np.ndarray, physics: np.ndarray, groups: np.ndarray,
+         alpha: float) -> np.ndarray:
+    """``alpha`` of the learned ranker plus the rest of the physics prior."""
+    if not 0.0 <= alpha <= 1.0:
+        raise ValueError("alpha must live in [0, 1]")
+    return alpha * zscore_within(learned, groups) + (1.0 - alpha) * zscore_within(physics, groups)
 
 
 def restrict_ground_truth(ground_truth: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
@@ -145,10 +189,12 @@ def main(argv=None):
                         help="Epochs per fold for the torch LSTM/Transformer")
     parser.add_argument("--no-torch", action="store_true",
                         help="Skip the torch sequence models even if torch is installed")
+    parser.add_argument("--fusion", action="store_true",
+                        help="Blend the learned ranker with Model A and sweep the weight")
     args = parser.parse_args(argv)
 
     root = Path(args.benchmark_dir)
-    table = build_feature_table(root).reset_index(drop=True)
+    table = add_interactions(build_feature_table(root).reset_index(drop=True))
     ground_truth = pd.read_csv(root / "ground_truth.csv")
     manifest = json.loads((root / "splits.json").read_text(encoding="utf-8"))
     fold_of = {str(key): int(value) for key, value in manifest["circuit_folds"].items()}
@@ -207,6 +253,10 @@ def main(argv=None):
                                     scores_a4[name], name, "A4_four_candidates"))
     for name in scores_b:
         rows.append(evaluate_subset(ground_truth, held_out, scores_b[name], name, "B_unseen_devices"))
+    test_b = held_out[["circuit_id", "backend_name"]].copy()
+    for name, values in scores_b.items():
+        test_b[name] = values
+    test_b.to_csv(root / "test_b_scores.csv", index=False)
 
     # Per-family breakdown, Test A only: the average hides that QFT is not identifiable.
     for family in sorted(table["family"].unique()):
@@ -239,6 +289,24 @@ def main(argv=None):
         print("\n=== learning curve (Test A, unseen circuits) ===")
         print(curve.round(3).to_string(index=False))
         print(f"written to {root / 'learning_curve.csv'}")
+
+    if args.fusion:
+        groups = table["circuit_id"].to_numpy()
+        fused_rows = []
+        for alpha in FUSION_ALPHAS:
+            blended = fuse(scores_a["listwise_softmax"], scores_a["model_a_gate_success"],
+                           groups, alpha)
+            row = evaluate_subset(ground_truth, table, blended, f"fusion_alpha_{alpha}",
+                                  "A_unseen_circuits")
+            row["alpha"] = alpha
+            fused_rows.append(row)
+        fusion_frame = pd.DataFrame(fused_rows)[["alpha", "model", "num_circuits",
+                                                 "spearman_rho", "spearman_ci",
+                                                 "top1_accuracy_tie_tolerant", "ndcg_at_2"]]
+        fusion_frame.to_csv(root / "fusion.csv", index=False)
+        print("\n=== fusion: listwise softmax + Model A (Test A) ===")
+        print(fusion_frame.round(3).to_string(index=False))
+        print(f"written to {root / 'fusion.csv'}")
     return 0
 
 
