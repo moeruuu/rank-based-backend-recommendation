@@ -41,6 +41,13 @@ ONE_QUBIT_ERROR_BOUNDS = (1e-5, 5e-3)
 TWO_QUBIT_ERROR_BOUNDS = (5e-4, 5e-2)
 READOUT_ERROR_BOUNDS = (1e-4, 5e-2)
 
+# Fraction of a two-qubit gate error modelled as an always-on ZZ interaction between
+# the gate's own qubits. Real hardware has neighbour crosstalk on top of this, which
+# Aer cannot express (an error cannot depend on what a neighbouring qubit is doing),
+# so that part stays unmodelled and is stated in docs/benchmark-dataset.md.
+CROSSTALK_ZZ_FRACTION = 0.10
+NOISE_MODELS = ("depolarizing", "relaxation")
+
 # Gates the calibration table reports, mirroring data/calibration/gate_calibration.csv.
 ONE_QUBIT_GATES = ("sx", "x")
 VIRTUAL_GATES = ("id", "rz")
@@ -73,6 +80,7 @@ class DeviceSpec:
     t2: Mapping[int, float]
     readout_error: Mapping[int, float]
     perturb_seed: int | None = None
+    noise_model: str = "depolarizing"
 
     def to_dict(self) -> dict:
         return {
@@ -90,6 +98,7 @@ class DeviceSpec:
             "t2": {str(q): float(v) for q, v in self.t2.items()},
             "readout_error": {str(q): float(v) for q, v in self.readout_error.items()},
             "perturb_seed": self.perturb_seed,
+            "noise_model": self.noise_model,
         }
 
     @classmethod
@@ -109,6 +118,7 @@ class DeviceSpec:
             t2={int(q): float(v) for q, v in payload["t2"].items()},
             readout_error={int(q): float(v) for q, v in payload["readout_error"].items()},
             perturb_seed=payload.get("perturb_seed"),
+            noise_model=payload.get("noise_model", "depolarizing"),
         )
 
 
@@ -179,10 +189,13 @@ def load_real_devices(families: Sequence[str] = REAL_FAMILIES) -> list[DeviceSpe
 
 
 def synthetic_devices(real_devices: Iterable[DeviceSpec], per_family: int = 6,
-                      seed: int = 0) -> list[DeviceSpec]:
+                      seed: int = 0,
+                      noise_model: str = "depolarizing") -> list[DeviceSpec]:
     """Perturb each real device ``per_family`` times, deterministically."""
     if per_family < 0:
         raise ValueError("per_family must be nonnegative")
+    if noise_model not in NOISE_MODELS:
+        raise ValueError(f"Unknown noise model: {noise_model}; expected {list(NOISE_MODELS)}")
     devices = []
     for base in real_devices:
         if base.kind != "real":
@@ -224,34 +237,90 @@ def synthetic_devices(real_devices: Iterable[DeviceSpec], per_family: int = 6,
                 t2=t2,
                 readout_error=readout,
                 perturb_seed=seed,
+                noise_model=noise_model,
             ))
     return devices
 
 
 def build_noise_model(spec: DeviceSpec):
-    """Depolarizing noise model for a synthetic device.
+    """Noise model for a synthetic device.
+
+    Two flavours, both keeping the contract "the gate error we report is the gate
+    error we simulate":
+
+    * ``depolarizing`` - gate infidelity is pure depolarizing noise.
+    * ``relaxation`` - gate infidelity is split into depolarizing noise, thermal
+      relaxation over the gate duration, and an always-on ZZ interaction between the
+      two qubits of a cx. This is the flavour that behaves like real hardware; the
+      reported gate error stays identical to a depolarizing device with the same
+      numbers, so the two can be compared feature for feature.
 
     Real devices are simulated from their own calibration with
-    ``AerSimulator.from_backend`` and must not come through here: mixing the two
-    would make their labels incomparable with the existing dataset.
+    ``AerSimulator.from_backend`` and must not come through here.
     """
     if spec.kind != "synthetic":
         raise ValueError(f"{spec.name} is a real device; simulate it from its backend")
-    from qiskit_aer.noise import NoiseModel, ReadoutError, depolarizing_error
+    from qiskit_aer.noise import (NoiseModel, ReadoutError, depolarizing_error, pauli_error,
+                                  thermal_relaxation_error)
+
+    if spec.noise_model not in NOISE_MODELS:
+        raise ValueError(f"Unknown noise model: {spec.noise_model}")
+    relaxation = spec.noise_model == "relaxation"
 
     model = NoiseModel(basis_gates=list(spec.basis_gates))
     for qubit in range(spec.num_qubits):
-        model.add_quantum_error(
-            depolarizing_error(float(spec.one_qubit_error[qubit]), 1),
-            list(ONE_QUBIT_GATES), [qubit])
+        total = float(spec.one_qubit_error[qubit])
+        if not relaxation:
+            model.add_quantum_error(depolarizing_error(total, 1),
+                                    list(ONE_QUBIT_GATES), [qubit])
+            continue
+        thermal = relaxation_rate(spec.duration_1q, spec.t1[qubit])
+        channel = depolarizing_error(depolarizing_for(total, thermal), 1).compose(
+            thermal_relaxation_error(spec.t1[qubit], spec.t2[qubit], spec.duration_1q))
+        model.add_quantum_error(channel, list(ONE_QUBIT_GATES), [qubit])
     for key, probability in spec.two_qubit_error.items():
-        model.add_quantum_error(depolarizing_error(float(probability), 2), ["cx"], list(parse_pair(key)))
+        left, right = parse_pair(key)
+        if not relaxation:
+            model.add_quantum_error(depolarizing_error(float(probability), 2), ["cx"],
+                                    [left, right])
+            continue
+        duration = spec.duration_2q[key]
+        thermal = 1.0 - ((1.0 - relaxation_rate(duration, spec.t1[left]))
+                         * (1.0 - relaxation_rate(duration, spec.t1[right])))
+        crosstalk = CROSSTALK_ZZ_FRACTION * float(probability)
+        combined = 1.0 - (1.0 - thermal) * (1.0 - crosstalk)
+        channel = depolarizing_error(depolarizing_for(float(probability), combined), 2)
+        channel = channel.compose(
+            thermal_relaxation_error(spec.t1[left], spec.t2[left], duration).tensor(
+                thermal_relaxation_error(spec.t1[right], spec.t2[right], duration)))
+        channel = channel.compose(pauli_error([("ZZ", crosstalk), ("II", 1.0 - crosstalk)]))
+        model.add_quantum_error(channel, ["cx"], [left, right])
     for qubit in range(spec.num_qubits):
         probability = float(spec.readout_error[qubit])
         model.add_readout_error(
             ReadoutError([[1 - probability, probability], [probability, 1 - probability]]),
             [qubit])
     return model
+
+
+def relaxation_rate(duration: float, t1: float) -> float:
+    """Fraction of the excitation lost over ``duration``: 1 - exp(-duration / T1)."""
+    if duration < 0 or t1 <= 0:
+        raise ValueError("duration must be nonnegative and t1 positive")
+    return 1.0 - math.exp(-duration / t1)
+
+
+def depolarizing_for(total_error: float, other_error: float) -> float:
+    """Depolarizing probability that completes ``other_error`` up to ``total_error``.
+
+    Solves ``total = 1 - (1 - p)(1 - other)`` for ``p``. Keeping the composed channel
+    equal to the reported gate error is what lets a relaxation device and a
+    depolarizing device share the same calibration but not the same physics.
+    """
+    if not 0 <= total_error < 1 or not 0 <= other_error < 1:
+        raise ValueError("errors must live in [0, 1)")
+    remaining = (1.0 - total_error) / (1.0 - other_error)
+    return min(max(1.0 - remaining, 0.0), 1.0 - 1e-12)
 
 
 def gate_error(spec: DeviceSpec, gate: str, qubits: Sequence[int]) -> float:

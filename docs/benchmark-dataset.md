@@ -7,10 +7,13 @@ Tài liệu này mô tả **dữ liệu** dùng cho benchmark; cách chấm đi�
 
 | | Dataset gốc | Dataset Phase 2 (mặc định) |
 |---|---|---|
-| Mạch | 10 | 24 |
+| Mạch | 10 | 42 (GHZ 3–5, QFT 3–5, RANDOM 3 sizes × 12 seed) |
 | Thiết bị | 4 (thật) | 28 (4 thật + 24 tổng hợp) |
-| Cặp (mẫu) | 40 | 672 |
+| Cặp (mẫu) | 40 | 1 176 |
 | Ứng viên mỗi ranking | 4 | 28 |
+
+42 mạch là mức tối thiểu để SE của Top-1 xuống ~0,075; ở 24 mạch SE ≈ 0,10 nên chênh
+lệch Top-1 giữa hai mô hình chưa kết luận được.
 
 Bốn ứng viên chỉ cho Spearman 7 mức khả dĩ — không đủ để so hai mô hình. Bộ sinh
 này tăng số ứng viên mà **không** cần thêm phần cứng: mỗi thiết bị tổng hợp là một
@@ -287,6 +290,46 @@ mô hình tabular (0,870) và thua cả baseline calibration (0,841):
 
 Vì vậy quyết định trong protocol — chưa chuyển sang kiến trúc lớn khi chưa vượt physics
 baseline — là đúng, và giờ có số liệu để chứng minh chứ không chỉ là suy đoán.
+
+### 8.6. Thí nghiệm relaxation + ZZ crosstalk: kết quả âm
+
+Giả thuyết từ §8.4: Test B yếu vì thiết bị tổng hợp chỉ có depolarizing, thiếu relaxation
+và crosstalk. Để kiểm chứng, `--noise-model relaxation` dựng một bản dataset thứ hai
+(`data/benchmark-relaxed`) **dùng đúng cùng calibration** với bản mặc định — cùng seed
+nhiễu hoá, cùng `gate_error`, cùng feature — chỉ khác cách mô phỏng:
+
+- 1 qubit: `depolarizing(p) ∘ thermal_relaxation(t1, t2, duration)`
+- cx: `depolarizing(p) ∘ thermal⊗thermal ∘ ZZ(crosstalk)`, với `crosstalk = 0,1 × gate_error`
+- `p` được suy ra để **tổng lỗi của kênh vẫn bằng đúng `gate_error` đã báo** (hàm
+  `depolarizing_for`), nên hai dataset chia sẻ một bảng calibration.
+
+| Mô hình | Test B — depolarizing | Test B — relaxation | Δ |
+|---|---|---|---|
+| baseline calibration | 0,287 | 0,283 | −0,004 |
+| Model A | 0,245 | 0,282 | +0,037 |
+| Model B | 0,198 | 0,237 | +0,039 |
+| pairwise logistic | 0,395 | 0,311 | −0,085 |
+| listwise softmax | 0,374 | 0,336 | −0,038 |
+
+| Mô hình | Test A — depolarizing | Test A — relaxation | Δ |
+|---|---|---|---|
+| baseline calibration | 0,859 | 0,763 | −0,096 |
+| Model A | 0,800 | 0,687 | −0,113 |
+| pairwise logistic | 0,894 | 0,777 | −0,117 |
+| listwise softmax | 0,893 | 0,779 | −0,114 |
+
+**Kết quả: giả thuyết không được xác nhận.** Thêm relaxation + ZZ không cải thiện Test B
+(hai mô hình physics nhích lên ~0,04, các mô hình học giảm 0,04–0,09), trong khi Test A
+**giảm đều ~0,1**. Nghĩa là:
+
+1. Khoảng cách Test B **không** chỉ do thiếu relaxation. Phần còn lại phải đến từ thứ
+   khác: cấu trúc lỗi phụ thuộc cổng của thiết bị thật, readout bất đối xứng, hoặc đơn
+   giản là 4 ứng viên thật trải rất sát nhau nên xếp hạng không ổn định.
+2. Relaxation làm nhãn **khó hơn** (Test A giảm): nhiễu relaxation san phẳng chênh lệch
+   fidelity giữa các thiết bị, nên các nhóm tie rộng ra và thứ hạng mất độ phân giải.
+3. Vì vậy bản mặc định (`data/benchmark`, depolarizing) vẫn là dataset chính; bản
+   relaxation ở lại như một artifact thí nghiệm (`comparison.csv`) để chứng minh kết
+   luận âm này thay vì kể lại bằng lời.
 
 ## 9. Việc còn lại
 

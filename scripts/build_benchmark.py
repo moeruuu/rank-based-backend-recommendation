@@ -11,9 +11,9 @@ import os
 import time
 import sys
 
-from src.benchmark.circuits import circuit_catalog
+from src.benchmark.circuits import DEFAULT_RANDOM_SEEDS, circuit_catalog
 from src.benchmark.dataset import compatible_pairs, run_benchmark, simulate_pair
-from src.benchmark.devices import load_real_devices, synthetic_devices
+from src.benchmark.devices import NOISE_MODELS, load_real_devices, synthetic_devices
 from src.simulation.noise import DEFAULT_SEEDS, DEFAULT_SHOTS
 
 
@@ -27,7 +27,13 @@ def build_parser():
     parser.add_argument("--ghz-sizes", type=int, nargs="+", default=[3, 4, 5])
     parser.add_argument("--qft-sizes", type=int, nargs="+", default=[3, 4, 5])
     parser.add_argument("--random-sizes", type=int, nargs="+", default=[3, 4, 5])
-    parser.add_argument("--random-seeds", type=int, nargs="+", default=[42, 100, 202, 7, 13, 21])
+    parser.add_argument("--random-seeds", type=int, nargs="+",
+                        default=list(DEFAULT_RANDOM_SEEDS),
+                        help="Random-circuit seeds; more seeds means more circuits and a "
+                             "narrower standard error on the ranking metrics")
+    parser.add_argument("--noise-model", default="depolarizing", choices=list(NOISE_MODELS),
+                        help="Synthetic device physics: depolarizing only, or relaxation "
+                             "plus ZZ crosstalk (looks like real hardware)")
     parser.add_argument("--random-depth", type=int, default=5)
     parser.add_argument("--shots", type=int, default=8192)
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 100, 202, 7, 13])
@@ -66,7 +72,8 @@ def main(argv=None):
         random_sizes=args.random_sizes, random_seeds=args.random_seeds,
         random_depth=args.random_depth)
     real = load_real_devices()
-    devices = real + synthetic_devices(real, per_family=args.per_family, seed=args.device_seed)
+    devices = real + synthetic_devices(real, per_family=args.per_family, seed=args.device_seed,
+                                       noise_model=args.noise_model)
     pairs = compatible_pairs(circuits, devices)
 
     print(f"circuits={len(circuits)} (GHZ/QFT/Random)  devices={len(devices)} "

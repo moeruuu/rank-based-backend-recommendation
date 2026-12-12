@@ -16,7 +16,9 @@ import pandas as pd
 DEFAULT_GHZ_SIZES = (3, 4, 5)
 DEFAULT_QFT_SIZES = (3, 4, 5)
 DEFAULT_RANDOM_SIZES = (3, 4, 5)
-DEFAULT_RANDOM_SEEDS = (42, 100, 202, 7, 13, 21)
+# Twelve distinct seeds: three sizes x twelve seeds = 36 random circuits, 42 in total.
+# More circuits is what narrows the standard error of the top-1 score.
+DEFAULT_RANDOM_SEEDS = (42, 100, 202, 7, 13, 21, 8, 9, 10, 11, 12, 14)
 DEFAULT_RANDOM_DEPTH = 5
 
 

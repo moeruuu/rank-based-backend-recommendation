@@ -25,5 +25,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# Benchmark dataset: raw runs carry every shot count (~3 MB) and rebuild in ~20 s
-data/benchmark/runs.csv
+# Benchmark datasets: raw runs and transpiled circuits are derived and rebuild in
+# under a minute with scripts.build_benchmark, so they stay out of the repository.
+data/benchmark*/runs.csv
+data/benchmark*/transpiled/
