@@ -140,11 +140,14 @@ class TestFeatureTable(unittest.TestCase):
         cls.table = build_feature_table(BENCHMARK)
 
     def test_shape_and_columns(self):
-        self.assertEqual(len(self.table), 672)
+        # Derive the expected size from the labels so the test survives a dataset
+        # rebuild, while still catching a dropped or duplicated row in the join.
+        labels = pd.read_csv(BENCHMARK / "ground_truth.csv")
+        self.assertEqual(len(self.table), len(labels))
         for column in FEATURE_COLUMNS:
             self.assertIn(column, self.table)
         self.assertFalse(self.table[list(FEATURE_COLUMNS)].isna().any().any())
-        self.assertEqual(self.table.circuit_id.nunique(), 24)
+        self.assertEqual(self.table.circuit_id.nunique(), labels.circuit_id.nunique())
         self.assertEqual(self.table.backend_name.nunique(), 28)
 
     def test_labels_are_carried_over(self):
