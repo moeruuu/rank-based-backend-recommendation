@@ -132,7 +132,7 @@ thể tăng lên 10 000+ cặp nếu muốn. Giới hạn thật nằm ở mục
 
 ## 8. Kết quả Phase 3
 
-Đường ống: `features.csv` (672 cặp × 27 feature) → `scripts/run_benchmark_eval.py`
+Đường ống: `features.csv` (672 cặp × 24 feature) → `scripts/run_benchmark_eval.py`
 → `eval_results.csv`. Mọi mô hình chấm bằng cùng metric tie-aware của protocol.
 
 **Test A — mạch chưa thấy (24 mạch × 28 thiết bị, 5-fold theo mạch):**

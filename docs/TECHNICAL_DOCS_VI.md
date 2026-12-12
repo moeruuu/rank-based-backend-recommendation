@@ -675,7 +675,8 @@ và `docs/benchmark-dataset.md` (bộ sinh dữ liệu, chi phí, giới hạn).
     `error_of(gate, qubits)`, nên cùng code chạy từ calibration dict hoặc device spec.
     `src/models/model_a.py` và `model_b.py` đã chuyển sang gọi lại đây; `tests/test_physics.py`
     kiểm chứng chúng tái tạo đúng `model_a_scores.csv` / `model_b_scores.csv` (sai khác < 1e-12).
--   **Feature table:** 672 cặp × 27 feature, ba nhóm tách riêng để ablation được:
+-   **Feature table:** 672 cặp × 24 feature (35 cột, gồm cả id, metadata và nhãn),
+    ba nhóm tách riêng để ablation được:
     `circuit_*` (kích thước mạch đã transpile), `device_*` (calibration tổng hợp),
     `physics_*` (điểm Model A/B, tức prior phải vượt qua), cộng baseline heuristic.
 -   **`PairwiseLogisticRanker`:** Bradley-Terry, chỉ dùng numpy. Học từ chênh lệch
@@ -752,7 +753,7 @@ python -m scripts.run_benchmark_eval
 | `data/benchmark/circuits/`, `transpiled/` | 24 mạch .qpy + mạch đã transpile theo từng họ thiết bị |
 | `data/benchmark/devices.json` | spec đầy đủ của từng thiết bị (topology, lỗi, t1/t2, seed, kind) |
 | `data/benchmark/ground_truth.csv` | nhãn tie-aware cho 672 cặp |
-| `data/benchmark/features.csv` | bảng feature 672 × 27 |
+| `data/benchmark/features.csv` | bảng feature 672 cặp × 35 cột (24 feature + id/nhãn) |
 | `data/benchmark/splits.json` | fold theo mạch + vai trò thiết bị (train/test) |
 | `data/benchmark/eval_results.csv` | điểm mọi mô hình theo Test A / Test B / họ mạch |
 | `data/benchmark/runs.csv` | từng lần đo (không commit vì 3 MB, tái sinh bằng lệnh ở 15.7) |
