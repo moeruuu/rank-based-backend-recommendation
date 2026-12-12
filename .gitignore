@@ -29,3 +29,7 @@ Thumbs.db
 # under a minute with scripts.build_benchmark, so they stay out of the repository.
 data/benchmark*/runs.csv
 data/benchmark*/transpiled/
+
+# The relaxation experiment keeps only its two result files, copied into
+# data/benchmark/relaxed_*.csv; everything else there is regenerated.
+data/benchmark-relaxed/
