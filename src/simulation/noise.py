@@ -10,6 +10,13 @@ import pandas as pd
 
 BACKENDS = ("fake_manila", "fake_lima", "fake_athens", "fake_belem")
 
+# Ten fixed seeds and 16384 shots: the standard error of a mean fidelity drops by
+# sqrt(n), so ten seeds give a ~3x tighter ordering threshold than three seeds.
+# Ranking labels are only trustworthy when that threshold is small compared with
+# the gap between two backends.
+DEFAULT_SEEDS = (42, 100, 202, 7, 13, 21, 34, 55, 89, 144)
+DEFAULT_SHOTS = 16384
+
 
 def load_backends():
     from qiskit_ibm_runtime.fake_provider import FakeManilaV2, FakeLimaV2, FakeAthensV2, FakeBelemV2
@@ -66,11 +73,13 @@ def total_variation_distance(p: np.ndarray, q: np.ndarray) -> float:
     return float(0.5 * np.abs(p - q).sum())
 
 
-def run_simulation(circuits_dir="data/circuits", output_dir="data/results", shots=4096,
-                   seeds=(42, 100, 202), optimization_level=1, backend_names=None):
+def run_simulation(circuits_dir="data/circuits", output_dir="data/results", shots=DEFAULT_SHOTS,
+                   seeds=DEFAULT_SEEDS, optimization_level=1, backend_names=None):
     """Measure every logical qubit after transpilation to each fake backend.
 
     Ranking labels come from mean observed distribution fidelity per circuit/backend.
+    ``se_fidelity`` is the standard error of that mean and feeds the tie threshold
+    used by :func:`src.ranking.ground_truth.build_ground_truth`.
     """
     from qiskit import transpile
     from qiskit_aer import AerSimulator
@@ -128,5 +137,10 @@ def run_simulation(circuits_dir="data/circuits", output_dir="data/results", shot
         runs=("seed", "size"),
     )
     summary["std_fidelity"] = summary["std_fidelity"].fillna(0)
+    summary["se_fidelity"] = np.where(
+        summary["runs"] > 1,
+        summary["std_fidelity"] / np.sqrt(summary["runs"].where(summary["runs"] > 0, 1)),
+        0.0,
+    )
     summary.to_csv(output / "noise_simulation_summary.csv", index=False)
     return df, summary
