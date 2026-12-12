@@ -80,6 +80,15 @@ class TestDiagnosisHelpers(unittest.TestCase):
         ranks = predicted_ranks(self.frame, "score")
         self.assertEqual(list(ranks), [1, 2, 3, 1, 2, 3])
 
+    def test_ranks_realign_when_the_rows_arrive_shuffled(self):
+        shuffled = self.frame.sample(frac=1.0, random_state=0)
+        ranks = predicted_ranks(shuffled, "score")
+        lookup = dict(zip(shuffled.backend_name, ranks))
+        self.assertEqual(lookup["a"], 1)  # highest score keeps rank 1 after shuffling
+        self.assertEqual(lookup["c"], 3)
+        # Two circuits of three candidates: every rank appears exactly twice.
+        self.assertEqual(ranks.value_counts().sort_index().tolist(), [2, 2, 2])
+
     def test_device_summary_and_order_correlation(self):
         summary = device_summary(self.frame, self.truth, "score")
         self.assertEqual(list(summary.backend_name), ["a", "b", "c"])
@@ -95,6 +104,13 @@ class TestDiagnosisHelpers(unittest.TestCase):
         variety = true_winner_variety(self.truth)
         self.assertEqual(variety["circuits"], 2)
         self.assertEqual(variety["distinct_true_winners"], 1)
+
+    def test_true_variety_only_counts_the_scored_devices(self):
+        truth = self.truth.copy()
+        extra = pd.DataFrame([{"circuit_id": "C0", "backend_name": "z", "mean_fidelity": 0.99,
+                               "ground_truth_rank": 0}])
+        variety = true_winner_variety(pd.concat([truth, extra], ignore_index=True), self.frame)
+        self.assertEqual(variety["distinct_true_winners"], 1)  # "z" is not a candidate here
         self.assertAlmostEqual(variety["top_share"], 1.0)
         self.assertEqual(variety["distinct_true_winners"], 1)
 

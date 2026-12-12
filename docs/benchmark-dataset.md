@@ -344,6 +344,53 @@ nhiễu hoá, cùng `gate_error`, cùng feature — chỉ khác cách mô phỏn
 
 ## 9. Việc còn lại
 
+### 8.7. Fusion với physics prior: giữ Top-1 của Model A, lấy thứ tự của listwise
+
+Model A chọn đúng thiết bị tốt nhất (Top-1 0,619) nhưng xếp cả danh sách kém (0,800);
+listwise ngược lại (0,476 / 0,893). `--fusion` z-score từng mô hình **trong phạm vi một
+mạch** rồi trộn: `score = α·listwise + (1−α)·Model A`
+(`data/benchmark/fusion.csv`):
+
+| α | Spearman | CI 95 % | Top-1 |
+|---|---|---|---|
+| 0,00 (Model A) | 0,800 | 0,745 – 0,851 | **0,619** |
+| 0,25 | 0,858 | 0,814 – 0,895 | 0,595 |
+| 0,50 | 0,887 | 0,856 – 0,917 | **0,619** |
+| 0,75 | **0,898** | 0,871 – 0,922 | 0,595 |
+| 1,00 (listwise) | 0,893 | 0,867 – 0,918 | 0,476 |
+
+**α = 0,5 là điểm đáng dùng**: Top-1 giữ nguyên 0,619 của Model A trong khi Spearman
+tăng từ 0,800 lên **0,887**. Đây là kết quả thực chất của mục tiêu (a): không có mô
+hình học nào tự nó vượt Model A ở Top-1, nhưng trộn hai tín hiệu thì được cả hai.
+
+**Interaction feature thì không giúp**: `with_interactions` (28 feature, thêm
+`gate_count × 1q_error`, `twoq × 2q_error`, `depth × max 2q`, `qubits × readout`, tỉ lệ
+2q/1q, layers per gate) cho 0,895 so với 0,894 của bộ 22 feature, Top-1 0,452 so với
+0,405 — chênh lệch nằm trong nhiễu. Tức là thông tin còn thiếu **không** phải một tích
+của các đặc trưng tổng hợp.
+
+### 8.8. Nguyên nhân khoảng cách thiết bị thật (sau khi đã loại relaxation)
+
+`scripts/diagnose_test_b.py` đọc `test_b_scores.csv` (điểm của từng mô hình cho 4 thiết bị
+thật trên 42 mạch) và trả lời bằng số:
+
+- **Thứ hạng thật thay đổi theo mạch**: trong 4 thiết bị thật, **3 thiết bị** từng đứng
+  nhất; `fake_athens` chỉ nhất 43 % số mạch.
+- **Mô hình học đoán đúng thứ tự thiết bị tổng thể**: Spearman giữa thứ tự thiết bị dự
+  đoán và thứ tự theo fidelity trung bình là **1,0** (baseline 0,8; Model A và Model B
+  **−0,4**). Nhưng nó chọn `fake_athens` đứng đầu **81–83 %** số mạch, gần với một hằng
+  số hơn là một quyết định theo mạch.
+- Hệ quả: điểm Spearman theo từng mạch chỉ 0,395. Mô hình đã học một **device prior**
+  ("athens nói chung tốt nhất") chứ không học **tương tác mạch × thiết bị** — trong khi
+  sự thật chính là tương tác đó.
+
+Ba giả thuyết đã bị loại bằng số liệu: (1) thiếu relaxation → §8.6; (2) ranking 4 phần
+tử quá thô → Test A4 đạt 0,808 với cùng 4 ứng viên; (3) thiếu interaction feature →
+§8.7. Cái còn lại là thiếu **thông tin cấu trúc ở mức cổng**: các đặc trưng tổng hợp
+(kể cả tích chéo) không phân biệt được "với mạch này, cặp qubit (2,3) là nút cổ chai".
+Đó là việc của biểu diễn gate-level — hướng duy nhất còn lại, và cũng là lý do kết quả
+chuỗi ở §8.5 đáng thử lại khi có nhiều mạch hơn.
+
 - Top-1 trên 28 ứng viên: thử feature tương tác (mạch × thiết bị) hoặc listwise loss;
   hiện model chỉ học từ chênh lệch cặp nên bỏ qua độ lớn tuyệt đối.
 - Test B yếu: kiểm tra xem thiếu relaxation/crosstalk trong thiết bị tổng hợp có phải
