@@ -739,6 +739,17 @@ feature cấu trúc mạch không thêm gì, và bộ 7 feature là đủ.
 Trả lời định lượng cho câu hỏi quy mô: nút cổ chai là độ phân giải nhãn và chất lượng
 feature, không phải số dòng dữ liệu.
 
+**Top-1 và mô hình listwise:** thêm `ListwiseSoftmaxRanker` (softmax trên toàn bộ ứng
+viên của một mạch, cross-entropy với relevance tie-aware) để nhắm trực tiếp Top-1. Trên
+28 ứng viên, Top-1 tolerant tăng 0,250 (pairwise) → **0,417** (listwise) nhưng vẫn kém
+Model A 0,583; trên 4 ứng viên thì listwise **vượt** Model A (0,792 so với 0,583). Lưu ý
+24 mạch → SE của Top-1 ≈ 0,10, nên chênh lệch 0,17 chưa đủ kết luận.
+
+**Chẩn đoán Test B (Test A4):** giữ nguyên mạch và mô hình, chỉ đổi ứng viên thành 4 thiết
+bị tổng hợp — đúng số ứng viên của Test B. Kết quả: listwise 0,808 (A4) so với 0,319 (B).
+Vậy Test B yếu vì **dịch chuyển phân phối** giữa noise model tổng hợp và thiết bị thật,
+không phải vì ranking 4 phần tử quá thô.
+
 ### 15.7. Cách chạy
 
 ```bash

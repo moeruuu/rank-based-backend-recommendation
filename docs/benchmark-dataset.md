@@ -215,12 +215,57 @@ không còn cải thiện thứ hạng — nút cổ chai là **độ phân gi�
 không phải số dòng. Muốn chứng minh một mô hình lớn (LSTM/Transformer) là cần thiết thì
 phải đổi chế độ bài toán (mạch sâu hơn, nhiều họ mạch hơn), không phải nhân bản dữ liệu.
 
+### 8.3. Top-1: mô hình listwise và giới hạn 28 ứng viên
+
+`ListwiseSoftmaxRanker` (softmax trên toàn bộ ứng viên của một mạch, cross-entropy với
+relevance tie-aware) được thêm để nhắm trực tiếp vào Top-1:
+
+| Test | Baseline | Model A | Model B | Pairwise | Listwise |
+|---|---|---|---|---|---|
+| A — 28 ứng viên, Spearman | 0,841 | 0,768 | 0,757 | 0,864 | **0,870** |
+| A — 28 ứng viên, Top-1 | 0,375 | **0,583** | 0,542 | 0,250 | 0,417 |
+| A4 — 4 ứng viên, Spearman | 0,631 | 0,758 | 0,767 | 0,773 | **0,808** |
+| A4 — 4 ứng viên, Top-1 | 0,542 | 0,583 | 0,583 | 0,750 | **0,792** |
+| B — thiết bị thật, Spearman | 0,224 | 0,142 | 0,133 | 0,269 | **0,319** |
+| B — thiết bị thật, Top-1 | 0,500 | 0,208 | 0,167 | 0,542 | 0,500 |
+
+- Listwise nâng Top-1 trên 28 ứng viên từ 0,250 (pairwise) lên 0,417, nhưng **vẫn kém
+  Model A 0,583**. Trên 4 ứng viên thì listwise **vượt** Model A (0,792 so với 0,583).
+  Nghĩa là điểm yếu Top-1 phần lớn đến từ số ứng viên và từ loss pairwise, không phải
+  từ thiếu thông tin.
+- Cảnh báo thống kê: 24 mạch → mỗi mạch chiếm 4,2 %, SE của Top-1 ≈ 0,10. Chênh lệch
+  0,17 giữa listwise (0,417) và Model A (0,583) chỉ khoảng 1,7 SE — **chưa kết luận được**.
+  Muốn chốt phải tăng số mạch, không phải tăng số thiết bị.
+
+### 8.4. Chẩn đoán Test B: hoán vị thiết bị, không phải số ứng viên
+
+Test A4 giữ nguyên mạch và mô hình, chỉ đổi ứng viên thành **4 thiết bị tổng hợp** — đúng
+bằng số ứng viên của Test B. Kết quả:
+
+| Mô hình | A4 (4 synthetic) | B (4 real) | Khoảng cách |
+|---|---|---|---|
+| baseline calibration | 0,631 | 0,224 | −0,407 |
+| Model A | 0,758 | 0,142 | −0,616 |
+| Model B | 0,767 | 0,133 | −0,634 |
+| pairwise logistic | 0,773 | 0,269 | −0,504 |
+| listwise softmax | 0,808 | 0,319 | −0,489 |
+
+Với **cùng 4 ứng viên**, A4 đạt 0,808 còn B chỉ 0,319. Vậy nguyên nhân Test B yếu là
+**dịch chuyển phân phối** giữa thiết bị tổng hợp (chỉ depolarizing + readout) và thiết bị
+thật (có relaxation, crosstalk, lỗi phụ thuộc cổng), **không** phải ranking 4 phần tử quá
+thô. Hệ quả: mọi nỗ lực cải thiện Test B phải nhắm vào việc làm noise model tổng hợp giống
+thật hơn, hoặc bỏ thiết bị tổng hợp và tăng số mạch trên thiết bị thật.
+
 ## 9. Việc còn lại
 
 - Top-1 trên 28 ứng viên: thử feature tương tác (mạch × thiết bị) hoặc listwise loss;
   hiện model chỉ học từ chênh lệch cặp nên bỏ qua độ lớn tuyệt đối.
 - Test B yếu: kiểm tra xem thiếu relaxation/crosstalk trong thiết bị tổng hợp có phải
   nguyên nhân (thử thêm nhiễu phi-depolarizing rồi đo lại transfer).
-- Bỏ `t1`/`t2` khỏi `FEATURE_COLUMNS` sau khi ablation đã xác nhận chúng vô dụng.
-- Sau đó mới tới LSTM/Transformer, dùng `physics.layer_tokens()` làm đầu vào chuỗi
-  (hàm và test đã có, hiện chưa có mô hình nào gọi).
+- Làm noise model tổng hợp giống thiết bị thật hơn (relaxation + crosstalk) rồi đo lại
+  Test B — theo §8.4 đây mới là nguyên nhân.
+- Tăng số **mạch** (không phải số thiết bị) để thu hẹp SE của Top-1 trước khi kết luận
+  mô hình nào chọn đúng thiết bị tốt nhất.
+- Bước kế tiếp cho chuỗi: mô hình attention trên `physics.layer_tokens()` (đã có hàm và
+  test, chưa có mô hình). Cần quyết định: tự viết attention pooling bằng numpy, hay thêm
+  `torch` để chạy LSTM/Transformer thật — thêm dependency nên phải bạn đồng ý.
