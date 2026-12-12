@@ -28,6 +28,9 @@ from src.benchmark.features import (BASELINE_FEATURES, CIRCUIT_FEATURES, DEVICE_
                                     build_feature_table)
 from src.benchmark.ranker import (ListwiseSoftmaxRanker, PairwiseLogisticRanker,
                                   fit_out_of_fold, predictions_frame)
+from src.benchmark.sequence import (AttentionPoolRanker, align_sequences, build_sequences,
+                                    fit_sequences_out_of_fold)
+from src.benchmark import torch_sequence
 from src.ranking.evaluate import SCORE_METRICS, evaluate_predictions
 
 BASELINES = {
@@ -136,6 +139,12 @@ def main(argv=None):
                         help="Compare feature sets, including adding the t1/t2 metadata back")
     parser.add_argument("--learning-curve", default=None,
                         help="Comma separated training-pair budgets, e.g. 50,100,300,672")
+    parser.add_argument("--sequence-epochs", type=int, default=300,
+                        help="Epochs for the numpy attention-pooling ranker")
+    parser.add_argument("--torch-epochs", type=int, default=60,
+                        help="Epochs per fold for the torch LSTM/Transformer")
+    parser.add_argument("--no-torch", action="store_true",
+                        help="Skip the torch sequence models even if torch is installed")
     args = parser.parse_args(argv)
 
     root = Path(args.benchmark_dir)
@@ -158,6 +167,19 @@ def main(argv=None):
     for name, (label_column, kind) in LEARNED_MODELS.items():
         scores_a[name] = fit_out_of_fold(table, features, fold_of, label_column=label_column,
                                          model_factory=factory(kind))
+
+    # Layer-token models: does the shape of the sequence add anything to the aggregates?
+    sequences_raw, sequence_labels = build_sequences(root)
+    sequences = align_sequences(sequences_raw, sequence_labels, table)
+    scores_a["attention_pool_numpy"] = fit_sequences_out_of_fold(
+        sequences, table, fold_of,
+        model_factory=lambda: AttentionPoolRanker(l2=args.l2, epochs=args.sequence_epochs))
+    if torch_sequence.torch_available() and not args.no_torch:
+        for kind in ("lstm", "transformer"):
+            scores_a[f"{kind}_sequence"] = torch_sequence.fit_out_of_fold(
+                kind, sequences, table, fold_of, epochs=args.torch_epochs, seed=0)
+    else:
+        print("! torch sequence models skipped (torch not installed or --no-torch)")
 
     # Test A4: same circuits, four synthetic devices - isolates the candidate count.
     subset = four_device_table(table)
