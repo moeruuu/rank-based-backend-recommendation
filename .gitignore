@@ -2,6 +2,9 @@
 .venv/
 venv/
 env/
+quantum/
+quantum312/
+.quantum312/
 
 # Python cache
 __pycache__/

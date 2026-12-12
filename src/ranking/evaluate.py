@@ -1,10 +1,33 @@
-"""Per-circuit and macro-average ranking evaluation with strict candidate validation."""
+"""Per-circuit and macro-average ranking evaluation with strict candidate validation.
+
+Ground truth produced by :func:`src.ranking.ground_truth.build_ground_truth` carries
+tie groups; they are handed to the metrics so a model is not penalised for picking
+either order inside a pair the simulation cannot separate. Ambiguity is reported
+next to the scores instead of being hidden by them.
+"""
 from pathlib import Path
+
 import pandas as pd
-from src.ranking.metrics import evaluate_ranking
+
+from src.ranking.metrics import bootstrap_ci, evaluate_ranking
+
+SCORE_METRICS = (
+    "spearman_rho",
+    "kendall_tau",
+    "top1_accuracy",
+    "top1_accuracy_tie_tolerant",
+    "top2_hit",
+    "precision_at_2",
+    "mrr",
+    "ndcg_at_2",
+    "ndcg_at_all",
+)
+
+CI_METRICS = ("spearman_rho", "top1_accuracy", "top1_accuracy_tie_tolerant", "ndcg_at_2")
 
 
-def evaluate_predictions(gt: pd.DataFrame, predictions: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+def evaluate_predictions(gt: pd.DataFrame, predictions: pd.DataFrame,
+                         n_resamples: int = 1000, seed: int = 0) -> tuple[pd.DataFrame, pd.DataFrame]:
     for column in ("circuit_id", "backend_name", "ground_truth_rank", "ground_truth_relevance"):
         if column not in gt:
             raise ValueError(f"Missing ground truth column: {column}")
@@ -28,11 +51,22 @@ def evaluate_predictions(gt: pd.DataFrame, predictions: pd.DataFrame) -> tuple[p
         actual = g.sort_values("ground_truth_rank").backend_name.tolist()
         predicted = p.sort_values("predicted_rank").backend_name.tolist()
         relevance = dict(zip(g.backend_name, g.ground_truth_relevance))
+        # Older ground-truth files have no tie groups: then every backend counts as its own group.
+        tie_groups = dict(zip(g.backend_name, g.tie_group)) if "tie_group" in g else None
         result.append({"circuit_id": circuit_id, "num_backends": len(actual),
-                       **evaluate_ranking(actual, predicted, relevance)})
+                       "num_tie_groups": len(set(tie_groups.values())) if tie_groups else len(actual),
+                       "has_ambiguous_pairs": bool(tie_groups) and len(set(tie_groups.values())) < len(actual),
+                       **evaluate_ranking(actual, predicted, relevance, tie_groups)})
     details = pd.DataFrame(result)
-    metric_cols = [c for c in details if c not in ("circuit_id", "num_backends")]
-    aggregate = pd.DataFrame([{"num_circuits": len(details), **details[metric_cols].mean().to_dict()}])
+    aggregate = pd.DataFrame([{
+        "num_circuits": len(details),
+        "num_ambiguous_circuits": int(details["has_ambiguous_pairs"].sum()),
+        **details[list(SCORE_METRICS)].mean().to_dict(),
+    }])
+    for metric in CI_METRICS:
+        low, high = bootstrap_ci(details[metric].tolist(), n_resamples=n_resamples, seed=seed)
+        aggregate[f"{metric}_ci_low"] = low
+        aggregate[f"{metric}_ci_high"] = high
     return details, aggregate
 
 
