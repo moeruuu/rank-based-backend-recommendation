@@ -100,7 +100,8 @@
       "3": 0.014399999999999968,
       "4": 0.01859999999999995
     },
-    "perturb_seed": null
+    "perturb_seed": null,
+    "noise_model": "depolarizing"
   },
   {
     "name": "fake_lima",
@@ -200,7 +201,8 @@
       "3": 0.0515000000000001,
       "4": 0.057499999999999996
     },
-    "perturb_seed": null
+    "perturb_seed": null,
+    "noise_model": "depolarizing"
   },
   {
     "name": "fake_belem",
@@ -300,7 +302,8 @@
       "3": 0.03400000000000003,
       "4": 0.02059999999999995
     },
-    "perturb_seed": null
+    "perturb_seed": null,
+    "noise_model": "depolarizing"
   },
   {
     "name": "fake_athens",
@@ -400,7 +403,8 @@
       "3": 0.01529999999999998,
       "4": 0.02190000000000003
     },
-    "perturb_seed": null
+    "perturb_seed": null,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_manila_00",
@@ -503,7 +507,8 @@
       "3": 0.030447199893493575,
       "4": 0.030567717471916035
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_manila_01",
@@ -606,7 +611,8 @@
       "3": 0.0206112516287022,
       "4": 0.01948616954113522
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_manila_02",
@@ -709,7 +715,8 @@
       "3": 0.01451354813335416,
       "4": 0.01591495708110064
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_manila_03",
@@ -812,7 +819,8 @@
       "3": 0.011325520418490012,
       "4": 0.010454867568162897
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_manila_04",
@@ -915,7 +923,8 @@
       "3": 0.007717560042810873,
       "4": 0.010798331452720808
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_manila_05",
@@ -1018,7 +1027,8 @@
       "3": 0.01973765617833045,
       "4": 0.022657610714220972
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_lima_00",
@@ -1118,7 +1128,8 @@
       "3": 0.03575034678832579,
       "4": 0.035460259272340984
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_lima_01",
@@ -1218,7 +1229,8 @@
       "3": 0.05,
       "4": 0.05
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_lima_02",
@@ -1318,7 +1330,8 @@
       "3": 0.03136848943240134,
       "4": 0.05
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_lima_03",
@@ -1418,7 +1431,8 @@
       "3": 0.04385396383149123,
       "4": 0.028537606393392062
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_lima_04",
@@ -1518,7 +1532,8 @@
       "3": 0.04489290572425882,
       "4": 0.04471349324464931
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_lima_05",
@@ -1618,7 +1633,8 @@
       "3": 0.044029469349930545,
       "4": 0.05
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_belem_00",
@@ -1718,7 +1734,8 @@
       "3": 0.027446116526879737,
       "4": 0.012292886713439843
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_belem_01",
@@ -1818,7 +1835,8 @@
       "3": 0.05,
       "4": 0.05
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_belem_02",
@@ -1918,7 +1936,8 @@
       "3": 0.01644828722892884,
       "4": 0.009275388886598963
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_belem_03",
@@ -2018,7 +2037,8 @@
       "3": 0.02928575101891805,
       "4": 0.01646977072802023
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_belem_04",
@@ -2118,7 +2138,8 @@
       "3": 0.022266716595989985,
       "4": 0.01442228701473594
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_belem_05",
@@ -2218,7 +2239,8 @@
       "3": 0.04632465234448739,
       "4": 0.027456395829167257
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_athens_00",
@@ -2318,7 +2340,8 @@
       "3": 0.023488184596298256,
       "4": 0.033514447108049225
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_athens_01",
@@ -2418,7 +2441,8 @@
       "3": 0.036903949028701095,
       "4": 0.05
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_athens_02",
@@ -2518,7 +2542,8 @@
       "3": 0.012852740137408131,
       "4": 0.01637722152003596
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_athens_03",
@@ -2618,7 +2643,8 @@
       "3": 0.016207509111087127,
       "4": 0.013777214910187657
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_athens_04",
@@ -2718,7 +2744,8 @@
       "3": 0.009334378831345969,
       "4": 0.017735244582531274
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   },
   {
     "name": "syn_athens_05",
@@ -2818,6 +2845,7 @@
       "3": 0.012704367939313998,
       "4": 0.026567855408613474
     },
-    "perturb_seed": 0
+    "perturb_seed": 0,
+    "noise_model": "depolarizing"
   }
 ]

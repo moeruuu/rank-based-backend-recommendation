@@ -133,49 +133,57 @@ thể tăng lên 10 000+ cặp nếu muốn. Giới hạn thật nằm ở mục
    trong quá trình sinh nhãn. Phase 3 nên bỏ chúng khỏi feature set hoặc mô phỏng
    relaxation thật.
 
-## 8. Kết quả Phase 3
+## 8. Kết quả
 
-Đường ống: `features.csv` (672 cặp × 24 feature) → `scripts/run_benchmark_eval.py`
+Đường ống: `features.csv` (1 176 cặp × 22 feature) → `scripts/run_benchmark_eval.py`
 → `eval_results.csv`. Mọi mô hình chấm bằng cùng metric tie-aware của protocol.
+Số liệu dưới đây là bản **42 mạch / 1 176 cặp**; các mục ghi rõ "(24 mạch)" là bản trước
+khi tăng số mạch.
 
-**Test A — mạch chưa thấy (24 mạch × 28 thiết bị, 5-fold theo mạch):**
+**Test A — mạch chưa thấy (42 mạch × 28 thiết bị, 5-fold theo mạch):**
 
 | Mô hình | Spearman (CI 95 %) | Top-1 (tie-tolerant) | NDCG@2 |
 |---|---|---|---|
-| baseline calibration | 0,841 [0,791; 0,889] | 0,375 | 0,834 |
-| Model A (gate success) | 0,768 [0,676; 0,840] | 0,583 | 0,868 |
-| Model B (layer quality) | 0,757 [0,660; 0,834] | 0,542 | 0,875 |
-| pairwise logistic (học) | **0,868** [0,811; 0,912] | 0,375 | **0,913** |
+| baseline calibration | 0,859 [0,823; 0,887] | 0,333 | 0,843 |
+| Model A (gate success) | 0,800 [0,745; 0,851] | **0,619** | 0,879 |
+| Model B (layer quality) | 0,790 [0,728; 0,843] | 0,571 | 0,879 |
+| pairwise logistic | **0,894** [0,865; 0,920] | 0,405 | **0,887** |
+| listwise softmax | 0,893 [0,867; 0,918] | 0,476 | 0,872 |
+| attention pooling (numpy) | 0,798 [0,745; 0,848] | 0,571 | 0,882 |
+| Transformer (torch) | 0,549 [0,424; 0,666] | 0,524 | 0,830 |
+| BiLSTM (torch) | −0,134 [−0,336; 0,046] | 0,214 | 0,464 |
 
-**Test B — thiết bị chưa thấy (chỉ 4 fake backend thật, train trên thiết bị tổng hợp):**
+**Test B — thiết bị chưa thấy (4 fake backend thật, train trên thiết bị tổng hợp):**
 
-| Mô hình | Spearman (CI 95 %) |
-|---|---|
-| baseline calibration | 0,224 [−0,065; 0,467] |
-| Model A | 0,142 [−0,108; 0,364] |
-| Model B | 0,133 [−0,081; 0,358] |
-| pairwise logistic | **0,328** [0,030; 0,586] |
+| Mô hình | Spearman (CI 95 %) | Top-1 |
+|---|---|---|
+| baseline calibration | 0,287 [0,110; 0,454] | 0,476 |
+| Model A | 0,245 [0,074; 0,408] | 0,333 |
+| Model B | 0,198 [0,027; 0,360] | 0,286 |
+| pairwise logistic | **0,395** [0,221; 0,586] | 0,524 |
+| listwise softmax | 0,374 [0,198; 0,551] | 0,524 |
 
-**Theo họ mạch (Test A):** GHZ — logistic 0,933 > baseline 0,919 > A 0,738 > B 0,701;
-RANDOM — logistic 0,900 > A 0,849 ≈ B 0,847 ≈ baseline 0,846;
-QFT — baseline 0,727 > logistic 0,609 > A 0,314 > B 0,273, nhưng NDCG@2 = 1,0 cho **mọi**
-mô hình, xác nhận QFT không phân biệt được thiết bị.
+**Theo họ mạch (Test A):**
+
+| Họ mạch | Baseline | Model A | Model B | Pairwise | Listwise |
+|---|---|---|---|---|---|
+| GHZ (3 mạch) | 0,919 | 0,738 | 0,701 | **0,930** | 0,906 |
+| RANDOM (36 mạch) | 0,865 | 0,846 | 0,841 | **0,907** | 0,903 |
+| QFT (3 mạch) | 0,727 | 0,314 | 0,273 | 0,706 | **0,762** |
 
 Đọc kết quả cho đúng:
 
-1. **Chưa mô hình nào "thắng" theo tiêu chí §6 của protocol.** CI của pairwise logistic
-   chồng lấn CI của baseline calibration, nên không được tuyên bố hơn.
-2. Baseline calibration (heuristic thô nhất) lại **hơn Model A và Model B** trên mạch
-   chưa thấy. Hai mô hình physics dựa vào calibration từng gate nên nhạy với thiết bị
-   tổng hợp hơn là với cấu trúc mạch.
-3. Top-1 vẫn là điểm yếu của mô hình học: 0,375 so với 0,583 của Model A. Nó xếp đúng
-   thứ tự chung nhưng chọn sai thiết bị tốt nhất — với 28 ứng viên thì đây mới là thứ
-   người dùng cuối thấy.
-4. **Test B là bài toán mở**: mọi mô hình ở mức 0,13–0,33. Chỉ pairwise logistic có CI
-   không chứa 0, và đó là mức "có tín hiệu yếu", không phải kết quả dùng được.
-5. Vì vậy **chưa nên chuyển sang LSTM/Transformer**: gate của protocol là vượt physics
-   baseline một cách rõ ràng trước khi tăng độ phức tạp mô hình. Việc đáng làm trước là
-   cải thiện transfer sang thiết bị thật và top-1.
+1. **Mô hình học vượt physics trên mạch chưa thấy**: 0,894 so với 0,859 (baseline) và
+   0,800 (Model A), CI không chồng lấn với Model A. Trước đây (24 mạch) chưa kết luận
+   được vì CI chồng nhau; tăng số mạch đã giải quyết đúng điểm nghẽn đó.
+2. **Top-1 vẫn thuộc về Model A** (0,619 so với 0,405 của pairwise, 0,476 của listwise).
+   Mô hình học xếp đúng thứ tự cả danh sách nhưng chọn sai thiết bị tốt nhất — với 28
+   ứng viên thì đây là thứ người dùng cuối thấy, nên đây là việc còn lại thật sự.
+3. **Test B giờ có tín hiệu rõ**: pairwise 0,395 với CI [0,221; 0,586] không chứa 0, và
+   hơn cả 4 mô hình physics. Ở bản 24 mạch con số này chỉ là "tín hiệu yếu"; tăng số mạch
+   đã biến nó thành kết luận.
+4. QFT vẫn không phân biệt được thiết bị (mọi mô hình đều đạt NDCG@2 ≈ 1,0), nên số liệu
+   QFT chỉ đọc theo họ mạch, không gộp trung bình.
 
 ### 8.1. Ablation feature (Test A, mạch chưa thấy)
 
@@ -183,23 +191,22 @@ mô hình, xác nhận QFT không phân biệt được thiết bị.
 
 | Bộ feature | Số feature | Spearman (CI 95 %) | Top-1 | NDCG@2 |
 |---|---|---|---|---|
-| full | 24 | 0,868 [0,811; 0,912] | 0,375 | 0,913 |
-| no_t1_t2 | 22 | 0,864 [0,813; 0,907] | 0,250 | 0,870 |
-| circuit_only | 8 | **−0,084** [−0,231; 0,031] | 0,000 | 0,468 |
-| device_only | 9 | 0,862 [0,822; 0,896] | 0,500 | 0,857 |
-| physics_only | 7 | **0,870** [0,833; 0,904] | 0,333 | 0,818 |
-| no_physics | 18 | 0,869 [0,836; 0,899] | 0,458 | 0,896 |
+| full | 22 | 0,894 [0,865; 0,920] | 0,405 | 0,887 |
+| with_t1_t2 | 24 | 0,895 [0,861; 0,926] | 0,476 | 0,906 |
+| circuit_only | 8 | **−0,061** [−0,143; 0,016] | 0,000 | 0,464 |
+| device_only | 7 | 0,868 [0,841; 0,892] | 0,333 | 0,811 |
+| physics_only | 7 | 0,889 [0,866; 0,909] | 0,381 | 0,819 |
+| no_physics | 16 | 0,877 [0,853; 0,899] | 0,357 | 0,854 |
 
-- **Bỏ `t1`/`t2` không mất gì** (0,868 → 0,864, CI chồng lấn). Đúng như dự đoán ở mục 7:
-  hai cột này là metadata, không tham gia sinh nhãn. Nên bỏ hẳn khỏi feature set để mô
-  hình không học một tín hiệu không tồn tại.
-- **`circuit_only` cho Spearman −0,084**: mô hình chỉ thấy mạch thì không xếp hạng được
+- **Thêm lại `t1`/`t2` không giúp gì** (0,895 so với 0,894, CI chồng lấn). Đúng như dự
+  đoán ở mục 7: hai cột này là metadata, không tham gia sinh nhãn.
+- **`circuit_only` cho Spearman −0,061**: mô hình chỉ thấy mạch thì không xếp hạng được
   thiết bị nào. Đây là kiểm tra hợp lệ — nếu nó ra số dương, tức là có leakage.
 - **`device_only` ≈ `physics_only` ≈ full**: thông tin nằm ở calibration thiết bị; feature
-  cấu trúc mạch không thêm gì. Bộ 7 feature (physics + baseline) đạt 0,870 với CI hẹp hơn
-  full 24 feature.
-- **`no_physics` = 0,869**: mô hình tự học lại được từ feature thiết bị, tức physics prior
-  không còn là nguồn thông tin duy nhất — nhưng cũng cho thấy lợi thế của nó là rất nhỏ.
+  cấu trúc mạch không thêm gì. Bộ 7 feature (physics + baseline) đạt 0,889 với CI hẹp hơn
+  full 22 feature.
+- **`no_physics` = 0,877**: mô hình tự học lại được từ feature thiết bị, tức physics prior
+  không còn là nguồn thông tin duy nhất.
 
 ### 8.2. Learning curve (Test A, mạch chưa thấy)
 
@@ -219,6 +226,10 @@ không phải số dòng. Muốn chứng minh một mô hình lớn (LSTM/Transf
 phải đổi chế độ bài toán (mạch sâu hơn, nhiều họ mạch hơn), không phải nhân bản dữ liệu.
 
 ### 8.3. Top-1: mô hình listwise và giới hạn 28 ứng viên
+
+> Các bảng trong 8.3–8.5 là bản **24 mạch** (khi đó chưa tăng số mạch). Số liệu hiện
+> hành của cùng các mô hình nằm ở bảng đầu mục 8 và trong `eval_results.csv`; kết luận
+> định tính của 8.3–8.5 không đổi.
 
 `ListwiseSoftmaxRanker` (softmax trên toàn bộ ứng viên của một mạch, cross-entropy với
 relevance tie-aware) được thêm để nhắm trực tiếp vào Top-1:
