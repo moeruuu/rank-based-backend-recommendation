@@ -595,4 +595,197 @@ branch hoặc pull request nếu có.]
 -   **Đã hoàn thành:** [Liệt kê chức năng đã chạy và có bằng chứng.]
 -   **Chưa hoàn thành:** [Liệt kê chức năng còn thiếu.]
 -   **Vấn đề đã gặp và cách xử lý:** [Điền.]
+
+## 15. Phần công việc bổ sung -- Benchmark dataset, nhãn tie-aware và mô hình học
+
+### 15.1. Mục tiêu và phạm vi
+
+Dataset gốc có 10 mạch × 4 backend = 40 cặp, mỗi ranking chỉ 4 ứng viên. Ở quy mô đó
+Spearman chỉ nhận 7 giá trị khả dĩ và mỗi bậc là 0,2, nên không thể kết luận mô hình
+này hơn mô hình kia. Phần việc này giải quyết ba việc theo thứ tự:
+
+1. **Nhãn và metric** phải trung thực trước đã: hai backend mà mô phỏng không phân biệt
+   được thì không được ghi thành hạng 1 và hạng 2.
+2. **Mở rộng dữ liệu** để ranking có độ phân giải: 40 → 672 cặp, 4 → 28 ứng viên.
+3. **Mô hình học đầu tiên** ở mức nhỏ nhất có thể, để biết có nên đi tiếp hay không.
+
+Hai tài liệu đi kèm: `docs/benchmark-protocol.md` (cách tạo nhãn, chia tập, chấm điểm)
+và `docs/benchmark-dataset.md` (bộ sinh dữ liệu, chi phí, giới hạn).
+
+### 15.2. Nhãn tie-aware
+
+-   **File triển khai:** `src/ranking/ground_truth.py`
+-   **Quy tắc:** hai backend chỉ được xếp khác hạng khi chênh lệch fidelity vượt
+    `sigma_multiplier × hypot(se_leader, se_candidate)`, với `se = std/sqrt(runs)` và
+    `sigma_multiplier = 2,0` (đổi được bằng `--sigma-multiplier`). So sánh với **leader
+    của nhóm tie**, không so với phần tử liền trước, để một chuỗi gap nhỏ không gộp tất
+    cả thành một nhóm.
+-   **Cột mới:** `tie_group`, `rank_min`, `rank_max`, `tie_size`, `label_confident`,
+    `gap_to_leader`, `gap_to_leader_sigma`, `fidelity_standard_error`.
+-   **Relevance:** `ground_truth_relevance` chuyển từ fidelity tuyệt đối sang **theo
+    hạng** (nhóm tốt nhất 1,0 → nhóm cuối 1/G). Lý do: GHZ nằm ở 0,79–0,94 còn QFT ở
+    0,999, nên nếu lấy fidelity làm gain thì NDCG của mọi mô hình đều ~0,99 và vô nghĩa
+    (đây đúng là lỗi của bản trước: `ndcg_at_2 = 0,99`).
+-   **Độ chính xác nhãn:** mặc định mô phỏng 10 seed × 16 384 shot (`DEFAULT_SEEDS`,
+    `DEFAULT_SHOTS` trong `src/simulation/noise.py`), `se_fidelity` được ghi vào summary.
+-   **Kết quả trên dataset 40 cặp:** số mạch có cặp không phân biệt được giảm **7/10 →
+    4/10**. QFT_3 từ 2 nhóm tie còn 4 nhóm, tức thứ hạng chi tiết trước đây của nó là
+    nhiễu; baseline ra Spearman −1,0 ở đó là **lỗi thật**, không phải nhiễu nhãn.
+
+### 15.3. Ranking metrics tie-aware
+
+-   **File triển khai:** `src/ranking/metrics.py`, `src/ranking/evaluate.py`
+-   **Spearman** dùng hạng trung bình trong nhóm tie: đổi chỗ hai ứng viên cùng nhóm
+    không làm đổi điểm.
+-   **Kendall** đổi sang **tau-b** (mẫu số hiệu chỉnh theo cặp tie). Vì vậy giá trị tối
+    đa nhỏ hơn 1 khi nhãn có tie — đúng chuẩn thống kê, không phải lỗi.
+-   **`top1_accuracy_tie_tolerant`** (mới) cộng điểm khi mô hình chọn đúng một ứng viên
+    trong nhóm tốt nhất; `top1_accuracy` giữ nguyên nghĩa chặt để so với kết quả cũ.
+-   **Bootstrap CI 95 %** (1 000 lần) cho Spearman, Top-1 và NDCG@2, cộng
+    `paired_bootstrap_ci` để so hai mô hình trên cùng danh sách mạch.
+-   `evaluate_predictions` báo thêm `num_ambiguous_circuits` — số mạch mà bài toán chỉ
+    xác định được một phần thứ hạng. Đây là thông tin phải nêu, không phải để che.
+
+### 15.4. Dataset mở rộng
+
+-   **File triển khai:** `src/benchmark/devices.py`, `src/benchmark/circuits.py`,
+    `src/benchmark/dataset.py`, `scripts/build_benchmark.py`
+-   **Thiết bị tổng hợp:** nhiễu hoá calibration của 4 fake backend (chất lượng tổng
+    ×0,5–2,0; hệ số theo qubit/cặp ×0,7–1,4; lỗi kẹp trong ngưỡng vật lý hợp lý; seed
+    theo từng thiết bị nên sinh lại cho kết quả y hệt). 4 thiết bị thật vẫn mô phỏng
+    bằng `AerSimulator.from_backend` → dataset cũ giữ nguyên khả năng so sánh.
+-   **Hợp đồng tự nhất quán:** `gate_error` ghi vào `calibration/gate_calibration.csv`
+    **chính là** xác suất depolarizing dùng trong noise model của thiết bị tổng hợp. Mô
+    hình đọc con số đó làm feature, simulator biến đúng con số đó thành nhãn. `t1`/`t2`
+    được ghi cho đủ bộ feature nhưng **không** được mô phỏng.
+-   **Catalog mạch:** GHZ 3–5, QFT 3–5, RANDOM 3–5 × 6 seed = 24 mạch, tái dùng
+    `src/circuits/*` nên tên mạch giữ nguyên quy ước (`GHZ_3`, `RANDOM_3_42`).
+-   **Chia tập:** `splits.json` chia fold **theo mạch** (mỗi fold có đủ GHZ/QFT/RANDOM)
+    và đánh dấu 4 thiết bị thật là `test_device`.
+-   **Chi phí đo được:** 672 cặp, 5 seed × 8192 shot (3 360 lần chạy) = **8 giây**;
+    bản nhãn protocol 10 seed × 16 384 (6 720 lần chạy) = **18 giây** với 8 job. Compute
+    không phải nút cổ chai.
+
+### 15.5. Feature table và mô hình học
+
+-   **File triển khai:** `src/benchmark/physics.py`, `src/benchmark/features.py`,
+    `src/benchmark/ranker.py`, `scripts/run_benchmark_eval.py`
+-   **Physics dùng chung:** `gate_success()` (Model A), `layer_quality()` (Model B),
+    `layer_tokens()` (đầu vào chuỗi cho LSTM/Transformer sau này) nhận một hàm
+    `error_of(gate, qubits)`, nên cùng code chạy từ calibration dict hoặc device spec.
+    `src/models/model_a.py` và `model_b.py` đã chuyển sang gọi lại đây; `tests/test_physics.py`
+    kiểm chứng chúng tái tạo đúng `model_a_scores.csv` / `model_b_scores.csv` (sai khác < 1e-12).
+-   **Feature table:** 672 cặp × 27 feature, ba nhóm tách riêng để ablation được:
+    `circuit_*` (kích thước mạch đã transpile), `device_*` (calibration tổng hợp),
+    `physics_*` (điểm Model A/B, tức prior phải vượt qua), cộng baseline heuristic.
+-   **`PairwiseLogisticRanker`:** Bradley-Terry, chỉ dùng numpy. Học từ chênh lệch
+    feature giữa hai ứng viên **cùng mạch**, nên không bị scale fidelity chi phối.
+    Cặp có gap dưới `min_gap` bị bỏ (nhãn không phân biệt được thì không dạy gì).
+-   **Quyết định dependency:** không thêm scikit-learn/LightGBM. Mô hình học hiện tại chỉ
+    cần numpy, nên `requirements.txt` không đổi.
+
+### 15.6. Kết quả thực nghiệm
+
+**Test A — mạch chưa thấy (24 mạch × 28 thiết bị, 5-fold nhóm theo mạch):**
+
+| Mô hình | Spearman (CI 95 %) | Top-1 tie-tolerant | NDCG@2 |
+|---------|--------------------|--------------------|--------|
+| Baseline calibration | 0,841 [0,791; 0,889] | 0,375 | 0,834 |
+| Model A (gate success) | 0,768 [0,676; 0,840] | 0,583 | 0,868 |
+| Model B (layer quality) | 0,757 [0,660; 0,834] | 0,542 | 0,875 |
+| Pairwise logistic | 0,868 [0,811; 0,912] | 0,375 | 0,913 |
+
+**Test B — thiết bị chưa thấy** (train trên thiết bị tổng hợp, test 4 fake backend thật,
+chỉ 4 ứng viên/mạch): baseline 0,224 [−0,065; 0,467]; Model A 0,142 [−0,108; 0,364];
+Model B 0,133 [−0,081; 0,358]; pairwise logistic 0,328 [0,030; 0,586].
+
+**Theo họ mạch (Test A, Spearman):**
+
+| Họ mạch | Baseline | Model A | Model B | Pairwise logistic |
+|---------|----------|---------|---------|-------------------|
+| GHZ (3 mạch) | 0,919 | 0,738 | 0,701 | 0,933 |
+| RANDOM (18 mạch) | 0,846 | 0,849 | 0,847 | 0,900 |
+| QFT (3 mạch) | 0,727 | 0,314 | 0,273 | 0,609 |
+
+**Đọc kết quả:**
+
+1. **Chưa mô hình nào "thắng"** theo tiêu chí §6 của protocol: CI của pairwise logistic
+    chồng lấn CI của baseline calibration, nên không được tuyên bố hơn.
+2. Baseline calibration (heuristic thô nhất) lại **hơn Model A và Model B** trên mạch
+    chưa thấy — hai mô hình physics bám vào calibration từng gate nên nhạy với thiết bị
+    tổng hợp hơn là với cấu trúc mạch.
+3. **Top-1 là điểm yếu của mô hình học** (0,375 so với 0,583 của Model A): xếp đúng thứ
+    tự chung nhưng chọn sai thiết bị tốt nhất — với 28 ứng viên thì đây mới là thứ người
+    dùng thấy.
+4. **QFT không phân biệt được thiết bị**: 28 ứng viên chỉ còn 5 nhóm tie, NDCG@2 = 1,0
+    cho mọi mô hình. Ở 3–5 qubit, mọi mô hình đều "đúng" trên QFT, nên QFT không dùng để
+    xếp hạng; số liệu phải báo tách theo họ mạch.
+5. **Test B vẫn mở**: mọi mô hình ở 0,13–0,33. Đây là lý do chưa nên chuyển sang
+    LSTM/Transformer — gate của protocol là vượt physics baseline rõ ràng trước khi tăng
+    độ phức tạp mô hình.
+
+### 15.7. Cách chạy
+
+```bash
+# Test (48 test, gồm kiểm chứng physics và tie-aware labels)
+python -m unittest discover -s tests -v
+
+# Pipeline gốc 40 cặp: nhãn tie-aware + metric có CI
+python -m scripts.run_pipeline
+
+# Dataset benchmark: xem chi phí trước, chạy nhỏ, rồi chạy đầy đủ
+python -m scripts.build_benchmark --estimate-only
+python -m scripts.build_benchmark --pilot
+python -m scripts.build_benchmark --protocol-label --jobs 8
+
+# Bảng feature + chấm điểm mọi mô hình (Test A / Test B / theo họ mạch)
+python -c "from src.benchmark.features import write_feature_table; write_feature_table()"
+python -m scripts.run_benchmark_eval
+```
+
+### 15.8. Artifact bàn giao
+
+| Artifact | Nội dung |
+|----------|----------|
+| `data/results/*.csv` | nhãn tie-aware, metric từng mạch + CI (pipeline 40 cặp) |
+| `data/benchmark/calibration/*.csv` | calibration của 28 thiết bị, cùng schema `data/calibration` |
+| `data/benchmark/circuits/`, `transpiled/` | 24 mạch .qpy + mạch đã transpile theo từng họ thiết bị |
+| `data/benchmark/devices.json` | spec đầy đủ của từng thiết bị (topology, lỗi, t1/t2, seed, kind) |
+| `data/benchmark/ground_truth.csv` | nhãn tie-aware cho 672 cặp |
+| `data/benchmark/features.csv` | bảng feature 672 × 27 |
+| `data/benchmark/splits.json` | fold theo mạch + vai trò thiết bị (train/test) |
+| `data/benchmark/eval_results.csv` | điểm mọi mô hình theo Test A / Test B / họ mạch |
+| `data/benchmark/runs.csv` | từng lần đo (không commit vì 3 MB, tái sinh bằng lệnh ở 15.7) |
+
+### 15.9. Kiểm thử
+
+Tổng **48 test**, chạy bằng `python -m unittest discover -s tests -v`:
+
+| File | Nội dung |
+|------|----------|
+| `tests/test_ranking.py` | tie rule, tau-b, Spearman tie-aware, bootstrap CI, evaluate với tie |
+| `tests/test_benchmark.py` | sinh thiết bị tất định + ngưỡng vật lý, schema calibration, chia fold không leak |
+| `tests/test_physics.py` | physics tái tạo đúng `model_a_scores.csv` và `model_b_scores.csv` |
+| `tests/test_ranker.py` | ranker học được thứ tự, bỏ cặp dưới `min_gap`, out-of-fold, feature table |
+
+Ba bug do chạy thật bắt được (đã sửa, có test): worker đọc `circuit.circuit_id` trên
+`QuantumCircuit`; chia fold `index % k` trong từng family khiến fold cuối không bao giờ
+được dùng; `evaluate_predictions` đòi rank liên tiếp 1..N nên khi chấm 4 ứng viên thật
+phải đánh số lại.
+
+### 15.10. Giới hạn và hướng cải thiện
+
+1. **Thiết bị tổng hợp không mô phỏng relaxation, crosstalk, drift** — chỉ depolarizing +
+    readout. Nhãn vì thế sạch hơn thực tế, và Test B (4 thiết bị thật) là con số duy
+    nhất dùng để tuyên bố tổng quát hoá cho phần cứng thật.
+2. **Top-1 trên 28 ứng viên** cần cải thiện: thử feature tương tác (mạch × thiết bị)
+    hoặc listwise loss; hiện model chỉ học từ chênh lệch cặp nên bỏ qua độ lớn tuyệt đối.
+3. **Test B yếu**: cần kiểm tra xem thiếu relaxation/crosstalk trong thiết bị tổng hợp
+    có phải nguyên nhân, bằng cách thêm nhiễu phi-depolarizing rồi đo lại transfer.
+4. **Learning curve** theo số cặp (50 / 100 / 300 / 672) chưa vẽ — đây là số liệu trả lời
+    trực tiếp "cần bao nhiêu dữ liệu cho mô hình học".
+5. **`t1`/`t2` là metadata**: mô hình dùng chúng làm feature sẽ học một tín hiệu không có
+    trong quá trình sinh nhãn; nên bỏ khỏi feature set hoặc mô phỏng relaxation thật.
+6. Chỉ sau khi vượt được các mục trên mới nên thử LSTM/Transformer, dùng
+    `physics.layer_tokens()` làm đầu vào chuỗi.
 -   **Hướng phát triển tiếp theo:** [Điền.]
