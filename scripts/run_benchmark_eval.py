@@ -1,22 +1,22 @@
 """CLI: score every model on the benchmark dataset under one protocol.
 
-Two tests, following docs/benchmark-protocol.md:
+Tests, following docs/benchmark-protocol.md:
 
-* Test A - unseen circuits: cross-validation grouped by circuit.
-* Test B - unseen devices: train on synthetic devices only, test on the four real
-  fake backends.
-
-Per-family averages are printed too, because QFT at 3-5 qubits cannot separate
-good devices from each other (see docs/benchmark-dataset.md section 7).
+* Test A  - unseen circuits, cross-validation grouped by circuit, 28 candidates.
+* Test A4 - the same, but each circuit is ranked against four synthetic devices,
+  which is the candidate count of Test B. It separates "transfer to real devices
+  failed" from "four candidates cannot be ordered reliably".
+* Test B  - unseen devices: train on synthetic only, test on the four fake backends.
 
 Extra modes:
-  --ablation          drop feature groups / the t1-t2 metadata and compare
-  --learning-curve    how the ranker behaves with 50, 100, 300, ... training pairs
+  --ablation          drop feature groups and add the t1/t2 metadata back
+  --learning-curve    how the rankers behave with 50, 100, 300, ... training pairs
 
 python -m scripts.run_benchmark_eval --ablation --learning-curve 50,100,300,672
 """
 import argparse
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -24,8 +24,10 @@ import numpy as np
 import pandas as pd
 
 from src.benchmark.features import (BASELINE_FEATURES, CIRCUIT_FEATURES, DEVICE_FEATURES,
-                                    FEATURE_COLUMNS, PHYSICS_FEATURES, build_feature_table)
-from src.benchmark.ranker import PairwiseLogisticRanker, fit_out_of_fold, predictions_frame
+                                    FEATURE_COLUMNS, METADATA_COLUMNS, PHYSICS_FEATURES,
+                                    build_feature_table)
+from src.benchmark.ranker import (ListwiseSoftmaxRanker, PairwiseLogisticRanker,
+                                  fit_out_of_fold, predictions_frame)
 from src.ranking.evaluate import SCORE_METRICS, evaluate_predictions
 
 BASELINES = {
@@ -34,15 +36,20 @@ BASELINES = {
     "model_b_layer_quality": lambda table: -table["mean_layer_error"].to_numpy(dtype=float),
 }
 
-METADATA_COLUMNS = ("log10_mean_t1", "log10_mean_t2")
-
 FEATURE_SETS = {
     "full": tuple(FEATURE_COLUMNS),
-    "no_t1_t2": tuple(column for column in FEATURE_COLUMNS if column not in METADATA_COLUMNS),
+    "with_t1_t2": tuple(FEATURE_COLUMNS) + tuple(METADATA_COLUMNS),
     "circuit_only": CIRCUIT_FEATURES,
     "device_only": DEVICE_FEATURES,
     "physics_only": PHYSICS_FEATURES + BASELINE_FEATURES,
     "no_physics": CIRCUIT_FEATURES + DEVICE_FEATURES + BASELINE_FEATURES,
+}
+
+# Label each model is trained on: the pairwise model compares fidelities directly,
+# the listwise one needs the tie-aware relevance so tied devices share the mass.
+LEARNED_MODELS = {
+    "pairwise_logistic": ("mean_fidelity", "pairwise"),
+    "listwise_softmax": ("ground_truth_relevance", "listwise"),
 }
 
 
@@ -53,8 +60,7 @@ def family_of(circuit_id: str) -> str:
 def restrict_ground_truth(ground_truth: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
     """Keep the labels of the candidates in ``table`` and renumber their ranks 1..N.
 
-    Needed for Test B and the per-family breakdown, where a circuit is scored
-    against fewer candidates than the full device zoo.
+    Needed wherever a circuit is scored against fewer candidates than the full zoo.
     """
     keys = pd.MultiIndex.from_arrays([table["circuit_id"].to_numpy(),
                                       table["backend_name"].to_numpy()])
@@ -75,6 +81,19 @@ def evaluate_subset(ground_truth: pd.DataFrame, table: pd.DataFrame,
     row["spearman_ci"] = (f"[{summary.iloc[0].spearman_rho_ci_low:.3f}, "
                           f"{summary.iloc[0].spearman_rho_ci_high:.3f}]")
     return row
+
+
+def four_device_table(table: pd.DataFrame, seed: int = 0) -> pd.DataFrame:
+    """One circuit -> four synthetic devices, the candidate count Test B faces."""
+    rng = random.Random(seed)
+    blocks = []
+    for _, group in table.groupby("circuit_id", sort=True):
+        pool = sorted(group[group.device_kind == "synthetic"].backend_name)
+        if len(pool) < 4:
+            raise ValueError(f"Not enough synthetic devices for {group.circuit_id.iloc[0]}")
+        keep = set(rng.sample(pool, 4))
+        blocks.append(group[group.backend_name.isin(keep)])
+    return pd.concat(blocks)
 
 
 def run_ablation(table, ground_truth, fold_of, factory) -> pd.DataFrame:
@@ -114,40 +133,56 @@ def main(argv=None):
     parser.add_argument("--l2", type=float, default=1e-2)
     parser.add_argument("--epochs", type=int, default=600)
     parser.add_argument("--ablation", action="store_true",
-                        help="Compare feature sets, including dropping the t1/t2 metadata")
+                        help="Compare feature sets, including adding the t1/t2 metadata back")
     parser.add_argument("--learning-curve", default=None,
                         help="Comma separated training-pair budgets, e.g. 50,100,300,672")
     args = parser.parse_args(argv)
 
     root = Path(args.benchmark_dir)
-    table = build_feature_table(root)
+    table = build_feature_table(root).reset_index(drop=True)
     ground_truth = pd.read_csv(root / "ground_truth.csv")
     manifest = json.loads((root / "splits.json").read_text(encoding="utf-8"))
     fold_of = {str(key): int(value) for key, value in manifest["circuit_folds"].items()}
     real_devices = set(manifest["test_devices"])
     table["family"] = table["circuit_id"].map(family_of)
 
-    def factory():
-        return PairwiseLogisticRanker(l2=args.l2, epochs=args.epochs)
+    def factory(kind: str):
+        if kind == "pairwise":
+            return lambda: PairwiseLogisticRanker(l2=args.l2, epochs=args.epochs)
+        return lambda: ListwiseSoftmaxRanker(l2=args.l2, epochs=args.epochs)
 
-    # Test A: unseen circuits, all devices.
+    features = list(FEATURE_COLUMNS)
+
+    # Test A: unseen circuits, all 28 devices.
     scores_a = {name: getter(table) for name, getter in BASELINES.items()}
-    scores_a["pairwise_logistic"] = fit_out_of_fold(table, list(FEATURE_COLUMNS), fold_of,
-                                                    model_factory=factory)
+    for name, (label_column, kind) in LEARNED_MODELS.items():
+        scores_a[name] = fit_out_of_fold(table, features, fold_of, label_column=label_column,
+                                         model_factory=factory(kind))
+
+    # Test A4: same circuits, four synthetic devices - isolates the candidate count.
+    subset = four_device_table(table)
+    positions = subset.index.to_numpy()
+    scores_a4 = {name: values[positions] for name, values in scores_a.items()}
 
     # Test B: unseen devices - train on synthetic only, predict the four real backends.
     is_real = table["backend_name"].isin(real_devices).to_numpy()
     synthetic = table[~is_real].reset_index(drop=True)
     held_out = table[is_real].reset_index(drop=True)
     scores_b = {name: getter(held_out) for name, getter in BASELINES.items()}
-    model = factory().fit(synthetic[list(FEATURE_COLUMNS)].to_numpy(dtype=float),
-                          synthetic["circuit_id"].to_numpy(),
-                          synthetic["mean_fidelity"].to_numpy(dtype=float))
-    scores_b["pairwise_logistic"] = model.predict(held_out[list(FEATURE_COLUMNS)].to_numpy(dtype=float))
+    trained_pairs = {}
+    for name, (label_column, kind) in LEARNED_MODELS.items():
+        model = factory(kind)().fit(synthetic[features].to_numpy(dtype=float),
+                                    synthetic["circuit_id"].to_numpy(),
+                                    synthetic[label_column].to_numpy(dtype=float))
+        scores_b[name] = model.predict(held_out[features].to_numpy(dtype=float))
+        trained_pairs[name] = getattr(model, "n_pairs", getattr(model, "n_groups", 0))
 
     rows = []
     for name in scores_a:
         rows.append(evaluate_subset(ground_truth, table, scores_a[name], name, "A_unseen_circuits"))
+    for name in scores_a4:
+        rows.append(evaluate_subset(ground_truth, subset.reset_index(drop=True),
+                                    scores_a4[name], name, "A4_four_candidates"))
     for name in scores_b:
         rows.append(evaluate_subset(ground_truth, held_out, scores_b[name], name, "B_unseen_devices"))
 
@@ -165,11 +200,11 @@ def main(argv=None):
     display = results[["model", "test", "num_circuits", "spearman_rho", "spearman_ci",
                        "top1_accuracy_tie_tolerant", "ndcg_at_2"]]
     print(display.round(3).to_string(index=False))
-    print(f"\ntrained pairwise pairs (Test B): {model.n_pairs}")
+    print(f"\ntraining size (Test B): {trained_pairs}")
     print(f"results written to {output}")
 
     if args.ablation:
-        ablation = run_ablation(table, ground_truth, fold_of, factory)
+        ablation = run_ablation(table, ground_truth, fold_of, factory("pairwise"))
         ablation.to_csv(root / "ablation.csv", index=False)
         print("\n=== ablation (Test A, unseen circuits) ===")
         print(ablation.round(3).to_string(index=False))
@@ -177,7 +212,7 @@ def main(argv=None):
 
     if args.learning_curve:
         sizes = [int(value) for value in args.learning_curve.split(",") if value.strip()]
-        curve = run_learning_curve(table, ground_truth, fold_of, factory, sizes)
+        curve = run_learning_curve(table, ground_truth, fold_of, factory("pairwise"), sizes)
         curve.to_csv(root / "learning_curve.csv", index=False)
         print("\n=== learning curve (Test A, unseen circuits) ===")
         print(curve.round(3).to_string(index=False))

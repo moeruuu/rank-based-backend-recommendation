@@ -101,6 +101,79 @@ def rank_within_group(table: pd.DataFrame, scores: np.ndarray,
     ).to_numpy()
 
 
+class ListwiseSoftmaxRanker:
+    """ListNet-style model: softmax over the candidates of one circuit.
+
+    The pairwise model above only learns "A beats B", which is enough to order the
+    list but says nothing about how confident it is - and the top-1 answer needs
+    exactly that. Here the whole candidate set is normalised together, so the loss
+    is dominated by getting the best device right.
+
+    Targets are the tie-aware relevance of each candidate, so two indistinguishable
+    devices share the probability mass instead of one being arbitrarily labelled
+    the winner.
+    """
+
+    def __init__(self, l2: float = 1e-2, learning_rate: float = 0.2, epochs: int = 800,
+                 temperature: float = 0.3):
+        if l2 < 0:
+            raise ValueError("l2 must be nonnegative")
+        if learning_rate <= 0 or epochs < 1:
+            raise ValueError("learning_rate must be positive and epochs >= 1")
+        if temperature <= 0:
+            raise ValueError("temperature must be positive")
+        self.l2 = float(l2)
+        self.learning_rate = float(learning_rate)
+        self.epochs = int(epochs)
+        self.temperature = float(temperature)
+        self.weights: np.ndarray | None = None
+        self.mean_: np.ndarray | None = None
+        self.scale_: np.ndarray | None = None
+        self.n_groups: int = 0
+
+    def _standardise(self, matrix: np.ndarray, fit: bool = False) -> np.ndarray:
+        if fit:
+            self.mean_ = matrix.mean(axis=0)
+            scale = matrix.std(axis=0)
+            self.scale_ = np.where(scale > 0, scale, 1.0)
+        return (matrix - self.mean_) / self.scale_
+
+    def fit(self, matrix: np.ndarray, groups: np.ndarray, relevance: np.ndarray) -> "ListwiseSoftmaxRanker":
+        matrix = np.asarray(matrix, dtype=float)
+        groups = np.asarray(groups)
+        relevance = np.asarray(relevance, dtype=float)
+        if len(matrix) != len(groups) or len(matrix) != len(relevance):
+            raise ValueError("matrix, groups and relevance must have the same length")
+        unique = np.unique(groups)
+        if len(unique) < 2:
+            raise ValueError("Need candidates from at least two circuits")
+        self.n_groups = len(unique)
+        standardised = self._standardise(matrix, fit=True)
+        indices = [np.flatnonzero(groups == group) for group in unique]
+        targets = []
+        for index in indices:
+            weights = np.exp((relevance[index] - relevance[index].max()) / self.temperature)
+            targets.append(weights / weights.sum())
+
+        weights = np.zeros(standardised.shape[1])
+        for _ in range(self.epochs):
+            gradient = self.l2 * weights
+            for index, target in zip(indices, targets):
+                block = standardised[index]
+                logits = block @ weights
+                probabilities = np.exp(logits - logits.max())
+                probabilities /= probabilities.sum()
+                gradient += block.T @ (probabilities - target) / len(indices)
+            weights -= self.learning_rate * gradient
+        self.weights = weights
+        return self
+
+    def predict(self, matrix: np.ndarray) -> np.ndarray:
+        if self.weights is None:
+            raise ValueError("Model is not fitted")
+        return self._standardise(np.asarray(matrix, dtype=float)) @ self.weights
+
+
 def predictions_frame(table: pd.DataFrame, scores: np.ndarray) -> pd.DataFrame:
     """The (circuit, backend, predicted_rank) frame ``evaluate_predictions`` expects."""
     return pd.DataFrame({

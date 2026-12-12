@@ -40,8 +40,6 @@ DEVICE_FEATURES = (
     "max_2q_error",
     "mean_readout_error",
     "max_readout_error",
-    "log10_mean_t1",
-    "log10_mean_t2",
     "mean_coupling_degree",
 )
 
@@ -57,6 +55,11 @@ PHYSICS_FEATURES = (
 BASELINE_FEATURES = ("calibration_baseline_score",)
 
 FEATURE_COLUMNS = CIRCUIT_FEATURES + DEVICE_FEATURES + PHYSICS_FEATURES + BASELINE_FEATURES
+
+# Coherence times are kept as diagnostic columns but are not features: synthetic
+# devices do not simulate relaxation, so they never reach the label. The ablation in
+# docs/benchmark-dataset.md (0.868 -> 0.864, overlapping intervals) confirmed it.
+METADATA_COLUMNS = ("log10_mean_t1", "log10_mean_t2")
 
 LABEL_COLUMNS = ("mean_fidelity", "tie_group", "ground_truth_relevance", "ground_truth_rank",
                  "label_confident", "fidelity_standard_error")

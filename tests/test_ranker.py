@@ -4,10 +4,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from src.benchmark.features import (FEATURE_COLUMNS, build_feature_table, calibration_baseline_score,
-                                    device_features, model_features)
-from src.benchmark.ranker import (PairwiseLogisticRanker, fit_out_of_fold, predictions_frame,
-                                  rank_within_group)
+from src.benchmark.features import (FEATURE_COLUMNS, METADATA_COLUMNS, build_feature_table,
+                                    calibration_baseline_score, device_features, model_features)
+from src.benchmark.ranker import (ListwiseSoftmaxRanker, PairwiseLogisticRanker, fit_out_of_fold,
+                                  predictions_frame, rank_within_group)
 
 BENCHMARK = Path("data/benchmark")
 
@@ -85,6 +85,53 @@ class TestPairwiseLogisticRanker(unittest.TestCase):
             fit_out_of_fold(self.table, ["x1"], {"C0": 0}, label_column="true_score")
 
 
+class TestListwiseSoftmaxRanker(unittest.TestCase):
+    def setUp(self):
+        self.table = synthetic_table().rename(columns={"true_score": "relevance"})
+
+    def test_learns_the_underlying_order(self):
+        train = self.table[self.table.circuit_id.isin(["C0", "C1", "C2", "C3"])]
+        test = self.table[self.table.circuit_id.isin(["C4", "C5"])]
+        model = ListwiseSoftmaxRanker(l2=0.0, epochs=1500, learning_rate=1.0)
+        model.fit(train[["x1", "x2"]].to_numpy(), train.circuit_id.to_numpy(),
+                  train.relevance.to_numpy())
+        predicted = model.predict(test[["x1", "x2"]].to_numpy())
+        self.assertEqual(model.n_groups, 4)
+        for circuit in ("C4", "C5"):
+            mask = (test.circuit_id == circuit).to_numpy()
+            self.assertEqual(list(np.argsort(-predicted[mask])),
+                             list(np.argsort(-test.relevance.to_numpy()[mask])))
+
+    def test_tied_candidates_share_the_probability_mass(self):
+        # Two devices the simulation cannot separate must not be split arbitrarily.
+        table = pd.DataFrame({
+            "circuit_id": ["C0", "C0", "C1", "C1"],
+            "backend_name": ["a", "b"] * 2,
+            "x": [1.0, 2.0] * 2,
+            "relevance": [1.0, 1.0, 1.0, 1.0],
+        })
+        model = ListwiseSoftmaxRanker(l2=0.0, epochs=200, learning_rate=0.5)
+        model.fit(table[["x"]].to_numpy(), table.circuit_id.to_numpy(), table.relevance.to_numpy())
+        scores = model.predict(table[["x"]].to_numpy())
+        self.assertAlmostEqual(scores[0], scores[1], places=6)
+
+    def test_validation(self):
+        with self.assertRaises(ValueError):
+            ListwiseSoftmaxRanker().predict(np.zeros((2, 2)))
+        with self.assertRaises(ValueError):
+            ListwiseSoftmaxRanker().fit(np.zeros((2, 2)), np.array(["C0", "C0"]), np.array([1.0, 1.0]))
+        with self.assertRaises(ValueError):
+            ListwiseSoftmaxRanker(temperature=0)
+
+    def test_works_through_out_of_fold(self):
+        fold_of = {f"C{i}": i % 3 for i in range(6)}
+        scores = fit_out_of_fold(self.table, ["x1", "x2"], fold_of,
+                                 label_column="relevance",
+                                 model_factory=lambda: ListwiseSoftmaxRanker(epochs=50))
+        self.assertEqual(len(scores), len(self.table))
+        self.assertFalse(np.isnan(scores).any())
+
+
 class TestFeatureTable(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -117,6 +164,13 @@ class TestFeatureTable(unittest.TestCase):
         matrix = model_features(self.table)
         self.assertEqual(matrix.shape, (len(self.table), len(FEATURE_COLUMNS)))
         self.assertTrue(np.isfinite(matrix).all())
+
+    def test_coherence_times_are_metadata_not_features(self):
+        # The ablation showed t1/t2 never reach the label, so they must stay out of the
+        # model input while remaining available as diagnostic columns.
+        for column in METADATA_COLUMNS:
+            self.assertNotIn(column, FEATURE_COLUMNS)
+            self.assertIn(column, self.table)
 
     def test_device_features_are_positive(self):
         from src.benchmark.devices import load_devices
