@@ -24,3 +24,6 @@ __pycache__/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Benchmark dataset: raw runs carry every shot count (~3 MB) and rebuild in ~20 s
+data/benchmark/runs.csv

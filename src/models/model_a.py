@@ -1,10 +1,11 @@
 
 import json
-import math
 from pathlib import Path
 
 import pandas as pd
 from qiskit import qpy
+
+from src.benchmark.physics import gate_success
 
 
 # ==========================================
@@ -63,55 +64,15 @@ def calculate_success_probability(
     backend_name,
     calibration
 ):
+    """Gate-level success probability; the maths lives in src/benchmark/physics.py."""
 
-    log_probability = 0.0
-    gate_count = 0
-
-    ignored_gates = {
-        "barrier",
-        "measure",
-        "delay"
-    }
-
-    for instruction in circuit.data:
-
-        operation = instruction.operation
-        gate_name = operation.name
-
-        if gate_name in ignored_gates:
-            continue
-
-        physical_qubits = tuple(
-            circuit.find_bit(qubit).index
-            for qubit in instruction.qubits
-        )
-
-        key = (
-            backend_name,
-            gate_name,
-            physical_qubits
-        )
-
+    def error_of(gate_name, physical_qubits):
+        key = (backend_name, gate_name, physical_qubits)
         if key not in calibration:
-            raise KeyError(
-                f"Missing calibration: {key}"
-            )
+            raise KeyError(f"Missing calibration: {key}")
+        return calibration[key]
 
-        gate_error = calibration[key]
-
-        # Accumulate log probability to avoid
-        # numerical underflow for large circuits.
-        log_probability += math.log1p(-gate_error)
-
-        gate_count += 1
-
-    success_probability = math.exp(log_probability)
-
-    return {
-        "gate_count": gate_count,
-        "log_success_probability": log_probability,
-        "success_probability": success_probability
-    }
+    return gate_success(circuit, error_of)
 
 
 # ==========================================

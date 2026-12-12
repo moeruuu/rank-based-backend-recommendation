@@ -107,6 +107,9 @@ Tất cả nằm trong `src/ranking/metrics.py`; `evaluate_predictions` chấm t
 
 Với 10 mạch hiện tại, `GroupKFold(k=5)` = 2 mạch/fold → **chưa đủ** để kết luận. Ngưỡng tối thiểu để bắt đầu báo cáo cross-validation: 50 mạch (Phase 2).
 
+> Cách sinh dataset mở rộng (thiết bị tổng hợp, catalog 24–57 mạch, `splits.json`
+> chống leakage): xem [`benchmark-dataset.md`](benchmark-dataset.md).
+
 ---
 
 ## 5. Mô hình tham gia
@@ -175,6 +178,7 @@ Artifact:
 | `data/results/ground_truth.csv` | nhãn tie-aware + relevance theo hạng |
 | `data/results/ranking_metrics_per_circuit.csv` | điểm từng mạch + `num_tie_groups`, `has_ambiguous_pairs` |
 | `data/results/ranking_metrics_summary.csv` | macro-average + CI 95 % |
+| `data/benchmark/` | dataset mở rộng: calibration, mạch, runs, nhãn tie-aware, `splits.json` (xem [`benchmark-dataset.md`](benchmark-dataset.md)) |
 
 ---
 

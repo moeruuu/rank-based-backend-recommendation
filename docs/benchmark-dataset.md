@@ -1,0 +1,184 @@
+# Benchmark Dataset — Synthetic Devices và Catalog mở rộng
+
+Tài liệu này mô tả **dữ liệu** dùng cho benchmark; cách chấm điểm nằm ở
+[`benchmark-protocol.md`](benchmark-protocol.md).
+
+## 1. Vì sao cần
+
+| | Dataset gốc | Dataset Phase 2 (mặc định) |
+|---|---|---|
+| Mạch | 10 | 24 |
+| Thiết bị | 4 (thật) | 28 (4 thật + 24 tổng hợp) |
+| Cặp (mẫu) | 40 | 672 |
+| Ứng viên mỗi ranking | 4 | 28 |
+
+Bốn ứng viên chỉ cho Spearman 7 mức khả dĩ — không đủ để so hai mô hình. Bộ sinh
+này tăng số ứng viên mà **không** cần thêm phần cứng: mỗi thiết bị tổng hợp là một
+bản nhiễu hoá của một backend thật, giữ nguyên topology và basis gates.
+
+## 2. Hai loại thiết bị
+
+| | `real` | `synthetic` |
+|---|---|---|
+| Nguồn | 4 fake backend (manila, lima, belem, athens) | perturb từ 4 backend đó |
+| Mô phỏng | `AerSimulator.from_backend(...)` | `AerSimulator(noise_model=...)` dựng từ spec |
+| Vai trò | **Test B** — thiết bị chưa thấy, không dùng để train | train + augmentation |
+| Nhãn | giống hệt dataset 40 cặp cũ → so sánh trực tiếp được | do noise model depolarizing sinh ra |
+
+**Hợp đồng tự nhất quán của thiết bị tổng hợp:** `gate_error` ghi vào
+`calibration/gate_calibration.csv` **chính là** xác suất depolarizing dùng trong
+noise model. Mô hình đọc con số đó làm feature, simulator biến đúng con số đó thành
+nhãn — hai bên không thể lệch nhau. `t1`/`t2` được ghi lại cho đủ bộ feature nhưng
+**không** được mô phỏng; đừng đọc chúng như một tuyên bố vật lý.
+
+## 3. Nhiễu hoá calibration
+
+Mọi phép nhân đều log-uniform, seed theo từng thiết bị
+(`"{seed}:{family}:{index}"`) nên kết quả không phụ thuộc thứ tự sinh.
+
+| Tham số | Khoảng | Ghi chú |
+|---|---|---|
+| chất lượng tổng thể (mỗi thiết bị) | ×0,5 … ×2,0 | tạo thiết bị tốt/xấu rõ rệt |
+| hệ số theo qubit / theo cặp | ×0,7 … ×1,4 | phá tính đồng đều giữa các qubit |
+| lỗi 1 qubit | kẹp trong [1e-5, 5e-3] | |
+| lỗi 2 qubit | kẹp trong [5e-4, 5e-2] | |
+| readout | kẹp trong [1e-4, 5e-2] | |
+| `t1`, `t2` | ×0,6 … ×1,5, bảo đảm `t2 ≤ 2·t1` | metadata, không mô phỏng |
+
+## 4. Catalog mạch
+
+`src/benchmark/circuits.py`, tái dùng generator sẵn có nên tên mạch giữ nguyên quy ước
+(`GHZ_3`, `QFT_5`, `RANDOM_3_42`).
+
+| Họ | Mặc định | Ghi chú |
+|---|---|---|
+| GHZ | n = 3, 4, 5 | mạch nông, entangle toàn mạch |
+| QFT | n = 3, 4, 5 | mạch sâu nhất, nhiều gate 2 qubit |
+| Random | n = 3, 4, 5 × seed = 42, 100, 202, 7, 13, 21 (depth 5) | đa dạng cấu trúc |
+
+Mạch `n` qubit chỉ chạy trên thiết bị có ≥ `n` qubit (mọi thiết bị hiện tại đều 5 qubit).
+
+## 5. Artifact
+
+```
+data/benchmark/
+├── calibration/            # cùng schema với data/calibration, để Model A/B/baseline đọc được
+│   ├── backend_summary.csv
+│   ├── qubit_calibration.csv
+│   └── gate_calibration.csv
+├── circuits/               # .qpy cho từng mạch + circuit_features.csv
+├── devices.json            # spec đầy đủ (topology, lỗi, t1/t2, seed, kind)
+├── runs.csv                # từng lần đo: seed, shots, counts, fidelity, depth đã transpile
+├── summary.csv             # mean/std/se_fidelity/runs cho mỗi cặp
+├── ground_truth.csv        # nhãn tie-aware (xem benchmark-protocol §2)
+└── splits.json             # fold theo mạch + vai trò thiết bị (train/test)
+```
+
+`splits.json` chia fold **theo mạch** (mỗi fold có đủ GHZ/QFT/Random) và đánh dấu
+4 thiết bị thật là `test_device`. Không mạch nào nằm ở hai fold, không thiết bị thật
+nào lọt vào train.
+
+## 6. Cách chạy
+
+```bash
+# Xem quy mô và chi phí trước, không chạy gì
+python -m scripts.build_benchmark --estimate-only
+
+# Pilot: cấu hình nhỏ để kiểm tra toàn bộ đường ống
+python -m scripts.build_benchmark --pilot
+
+# Cấu hình mặc định: 24 mạch x 28 thiết bị = 672 cặp, 5 seed x 8192 shot
+python -m scripts.build_benchmark --jobs 8
+
+# Mở rộng ~2.500 cặp
+python -m scripts.build_benchmark --per-family 10 --random-seeds 42 100 202 7 13 21 8 9 10 11 12 13 14 15 16 17 18 19 --jobs 8
+
+# Nhãn theo đúng benchmark-protocol (10 seed x 16384 shot) — chậm hơn nhiều
+python -m scripts.build_benchmark --protocol-label --jobs 8
+```
+
+Chi phí **đo được** trên máy này (5 qubit, Aer statevector, 8 job):
+
+| Cấu hình | Cặp | Lần chạy | Thời gian |
+|---|---|---|---|
+| Mặc định (24 mạch × 28 thiết bị, 5 seed × 8192) | 672 | 3 360 | **8 s** |
+| Nhãn theo protocol (10 seed × 16384) | 672 | 6 720 | **18 s** |
+| Mở rộng ~2 500 cặp (5 seed × 8192) | 2 508 | 12 540 | ~1,5 min |
+
+`--estimate-only` đo thật 6 cặp mẫu (0,034–0,058 s/lần chạy) rồi ngoại suy — trước
+đây nó dùng hằng số 2 s/lần chạy, sai gần ba bậc độ lớn.
+
+**Hệ quả: compute không còn là nút cổ chai.** Bản nhãn đầy đủ chỉ tốn 18 giây, nên có
+thể tăng lên 10 000+ cặp nếu muốn. Giới hạn thật nằm ở mục 7.
+
+## 7. Giới hạn cần nói rõ trong báo cáo
+
+1. **Độ phân giải nhãn phụ thuộc họ mạch, không phụ thuộc số ứng viên.** Với 28 thiết bị
+   và nhãn 10 seed × 16384 shot: GHZ cho 18–23 nhóm tie, RANDOM cho 11–23 nhóm — xếp
+   hạng dùng được. Nhưng **QFT 3–5 qubit chỉ còn 5 nhóm**, trong đó một nhóm gộp 24 thiết
+   bị (fidelity 0,99989–0,99991, SE 1,2e-5) và 4 fake backend thật nằm riêng phía dưới.
+   Ở mức 3–5 qubit, QFT gần như **không phân biệt được** các thiết bị tốt với nhau.
+   → Không dùng QFT để chấm Spearman; coi nó là bài toán "nhóm", hoặc cần QFT sâu hơn /
+   nhiều qubit hơn. Báo cáo phải tách số liệu theo họ mạch, đừng gộp trung bình.
+2. Thiết bị tổng hợp **không** mô phỏng relaxation, crosstalk, drift hay nhiễu thời gian
+   — chỉ depolarizing + readout. Nhãn vì thế sạch hơn thực tế, và các mô hình học trên
+   chúng có thể học đúng mô hình nhiễu đã chọn thay vì hiểu thiết bị thật.
+3. Vì vậy Test B (4 thiết bị thật) là con số duy nhất được dùng để tuyên bố "tổng quát
+   hoá cho phần cứng thật". Kết quả chỉ trên thiết bị tổng hợp phải ghi rõ là in-silico.
+4. Nhãn vẫn là distribution fidelity của mô phỏng, không phải kết quả chạy trên máy lượng tử thật.
+5. `t1`/`t2` là metadata: mô hình dùng chúng làm feature sẽ học một tín hiệu không có
+   trong quá trình sinh nhãn. Phase 3 nên bỏ chúng khỏi feature set hoặc mô phỏng
+   relaxation thật.
+
+## 8. Kết quả Phase 3
+
+Đường ống: `features.csv` (672 cặp × 27 feature) → `scripts/run_benchmark_eval.py`
+→ `eval_results.csv`. Mọi mô hình chấm bằng cùng metric tie-aware của protocol.
+
+**Test A — mạch chưa thấy (24 mạch × 28 thiết bị, 5-fold theo mạch):**
+
+| Mô hình | Spearman (CI 95 %) | Top-1 (tie-tolerant) | NDCG@2 |
+|---|---|---|---|
+| baseline calibration | 0,841 [0,791; 0,889] | 0,375 | 0,834 |
+| Model A (gate success) | 0,768 [0,676; 0,840] | 0,583 | 0,868 |
+| Model B (layer quality) | 0,757 [0,660; 0,834] | 0,542 | 0,875 |
+| pairwise logistic (học) | **0,868** [0,811; 0,912] | 0,375 | **0,913** |
+
+**Test B — thiết bị chưa thấy (chỉ 4 fake backend thật, train trên thiết bị tổng hợp):**
+
+| Mô hình | Spearman (CI 95 %) |
+|---|---|
+| baseline calibration | 0,224 [−0,065; 0,467] |
+| Model A | 0,142 [−0,108; 0,364] |
+| Model B | 0,133 [−0,081; 0,358] |
+| pairwise logistic | **0,328** [0,030; 0,586] |
+
+**Theo họ mạch (Test A):** GHZ — logistic 0,933 > baseline 0,919 > A 0,738 > B 0,701;
+RANDOM — logistic 0,900 > A 0,849 ≈ B 0,847 ≈ baseline 0,846;
+QFT — baseline 0,727 > logistic 0,609 > A 0,314 > B 0,273, nhưng NDCG@2 = 1,0 cho **mọi**
+mô hình, xác nhận QFT không phân biệt được thiết bị.
+
+Đọc kết quả cho đúng:
+
+1. **Chưa mô hình nào "thắng" theo tiêu chí §6 của protocol.** CI của pairwise logistic
+   chồng lấn CI của baseline calibration, nên không được tuyên bố hơn.
+2. Baseline calibration (heuristic thô nhất) lại **hơn Model A và Model B** trên mạch
+   chưa thấy. Hai mô hình physics dựa vào calibration từng gate nên nhạy với thiết bị
+   tổng hợp hơn là với cấu trúc mạch.
+3. Top-1 vẫn là điểm yếu của mô hình học: 0,375 so với 0,583 của Model A. Nó xếp đúng
+   thứ tự chung nhưng chọn sai thiết bị tốt nhất — với 28 ứng viên thì đây mới là thứ
+   người dùng cuối thấy.
+4. **Test B là bài toán mở**: mọi mô hình ở mức 0,13–0,33. Chỉ pairwise logistic có CI
+   không chứa 0, và đó là mức "có tín hiệu yếu", không phải kết quả dùng được.
+5. Vì vậy **chưa nên chuyển sang LSTM/Transformer**: gate của protocol là vượt physics
+   baseline một cách rõ ràng trước khi tăng độ phức tạp mô hình. Việc đáng làm trước là
+   cải thiện transfer sang thiết bị thật và top-1.
+
+## 9. Việc còn lại
+
+- Top-1 trên 28 ứng viên: thử feature tương tác (mạch × thiết bị) hoặc listwise loss;
+  hiện model chỉ học từ chênh lệch cặp nên bỏ qua độ lớn tuyệt đối.
+- Test B yếu: kiểm tra xem thiếu relaxation/crosstalk trong thiết bị tổng hợp có phải
+  nguyên nhân (thử thêm nhiễu phi-depolarizing rồi đo lại transfer).
+- Learning curve theo số cặp (50 / 100 / 300 / 672) để định lượng "cần bao nhiêu dữ liệu".
+- Sau đó mới tới LSTM/Transformer, dùng `physics.layer_tokens()` làm đầu vào chuỗi.
