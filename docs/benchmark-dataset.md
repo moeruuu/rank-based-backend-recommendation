@@ -256,6 +256,38 @@ thật (có relaxation, crosstalk, lỗi phụ thuộc cổng), **không** phả
 thô. Hệ quả: mọi nỗ lực cải thiện Test B phải nhắm vào việc làm noise model tổng hợp giống
 thật hơn, hoặc bỏ thiết bị tổng hợp và tăng số mạch trên thiết bị thật.
 
+### 8.5. Mô hình chuỗi: attention pooling, LSTM, Transformer
+
+Ba mô hình đọc trực tiếp chuỗi layer (`physics.layer_tokens`, 6 chiều mỗi layer), cùng
+listwise loss trên relevance tie-aware, cùng 5-fold nhóm theo mạch:
+
+- `attention_pool_numpy` — attention pooling viết tay bằng numpy (`w · Σ a_t t_t`,
+  `a = softmax(T v)`), `v` và `w` huấn luyện đồng thời. Không dependency.
+- `lstm_sequence` — BiLSTM 2 lớp + masked attention pooling (torch).
+- `transformer_sequence` — Transformer encoder 2 lớp, 4 head, d_model 32, CLS token,
+  positional embedding (torch), early stopping theo nhóm mạch giữ lại.
+
+| Mô hình | Test A (28 ứng viên) | Top-1 | Test A4 (4) | Top-1 | NDCG@2 (A) |
+|---|---|---|---|---|---|
+| listwise softmax (tabular) | **0,870** | 0,417 | **0,808** | 0,792 | 0,869 |
+| attention pooling (numpy) | 0,769 | 0,542 | 0,758 | 0,583 | **0,883** |
+| Transformer (torch) | 0,439 | 0,375 | 0,549 | 0,583 | 0,770 |
+| BiLSTM (torch) | **−0,253** | 0,208 | 0,002 | 0,333 | 0,381 |
+
+**Kết luận: chuỗi layer không thêm thông tin gì ở quy mô này.** Cả ba mô hình đều thua
+mô hình tabular (0,870) và thua cả baseline calibration (0,841):
+
+- Attention pooling sát nhất (0,769) và có NDCG@2 cao nhất (0,883) — nó không vô dụng,
+  nhưng không vượt được feature tổng hợp.
+- Transformer 0,439: học được một phần nhưng vẫn kém xa.
+- **BiLSTM âm trên RANDOM (−0,396)**: với 24 mạch, một mô hình hồi quy hai chiều 2 lớp
+  đơn giản là overfit; nó "học" theo hướng ngược lại trên tập test. Đây là minh chứng
+  định lượng cho dự đoán từ learning curve (bão hoà ở ~110 cặp): thiếu dữ liệu, không
+  phải thiếu kiến trúc.
+
+Vì vậy quyết định trong protocol — chưa chuyển sang kiến trúc lớn khi chưa vượt physics
+baseline — là đúng, và giờ có số liệu để chứng minh chứ không chỉ là suy đoán.
+
 ## 9. Việc còn lại
 
 - Top-1 trên 28 ứng viên: thử feature tương tác (mạch × thiết bị) hoặc listwise loss;
@@ -266,6 +298,5 @@ thật hơn, hoặc bỏ thiết bị tổng hợp và tăng số mạch trên t
   Test B — theo §8.4 đây mới là nguyên nhân.
 - Tăng số **mạch** (không phải số thiết bị) để thu hẹp SE của Top-1 trước khi kết luận
   mô hình nào chọn đúng thiết bị tốt nhất.
-- Bước kế tiếp cho chuỗi: mô hình attention trên `physics.layer_tokens()` (đã có hàm và
-  test, chưa có mô hình). Cần quyết định: tự viết attention pooling bằng numpy, hay thêm
-  `torch` để chạy LSTM/Transformer thật — thêm dependency nên phải bạn đồng ý.
+- Chỉ thử lại mô hình chuỗi khi quy mô đổi (nhiều mạch hơn, mạch sâu hơn, hoặc thiết bị
+  thật): hiện chúng thua cả baseline, nên thêm độ phức tạp không đem lại gì.

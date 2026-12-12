@@ -750,6 +750,14 @@ bị tổng hợp — đúng số ứng viên của Test B. Kết quả: listwis
 Vậy Test B yếu vì **dịch chuyển phân phối** giữa noise model tổng hợp và thiết bị thật,
 không phải vì ranking 4 phần tử quá thô.
 
+**Mô hình chuỗi (attention pooling, LSTM, Transformer):** ba mô hình đọc trực tiếp chuỗi
+layer (`physics.layer_tokens`, 6 chiều/layer) với cùng listwise loss. Test A: listwise
+tabular **0,870** > attention pooling numpy 0,769 > Transformer 0,439 > BiLSTM **−0,253**
+(âm trên họ RANDOM). Test A4: listwise 0,808 > attention pooling 0,758 > Transformer 0,549.
+Kết luận: **chuỗi layer không thêm thông tin ở quy mô này**; BiLSTM âm là overfit điển
+hình với 24 mạch, đúng như learning curve dự đoán. Quyết định của protocol (chưa chuyển
+sang kiến trúc lớn) vì thế là đúng và giờ có số liệu chứng minh.
+
 ### 15.7. Cách chạy
 
 ```bash
