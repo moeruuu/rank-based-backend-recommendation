@@ -11,6 +11,8 @@ regression on fidelity would spend all its capacity on the QFT scale.
 """
 from __future__ import annotations
 
+import random
+
 import numpy as np
 import pandas as pd
 
@@ -110,8 +112,13 @@ def predictions_frame(table: pd.DataFrame, scores: np.ndarray) -> pd.DataFrame:
 
 def fit_out_of_fold(table: pd.DataFrame, feature_columns: list[str], fold_of: dict,
                     label_column: str = "mean_fidelity",
-                    model_factory=None) -> np.ndarray:
-    """Train on every fold but the candidate's own circuit fold; predict out of fold."""
+                    model_factory=None, max_train_circuits: int | None = None,
+                    seed: int = 0) -> np.ndarray:
+    """Train on every fold but the candidate's own circuit fold; predict out of fold.
+
+    ``max_train_circuits`` subsamples the training circuits of each fold, which is
+    how the learning curve asks "how many pairs does a model actually need".
+    """
     factory = model_factory or (lambda: PairwiseLogisticRanker())
     features = table[list(feature_columns)].to_numpy(dtype=float)
     groups = table["circuit_id"].to_numpy()
@@ -124,6 +131,11 @@ def fit_out_of_fold(table: pd.DataFrame, feature_columns: list[str], fold_of: di
     for fold in np.unique(folds):
         test = folds == fold
         train = ~test
+        if max_train_circuits is not None:
+            pool = sorted(set(groups[train]))
+            random.Random(f"{seed}:{int(fold)}").shuffle(pool)
+            keep = set(pool[:max_train_circuits])
+            train = train & np.array([group in keep for group in groups])
         if train.sum() == 0 or test.sum() == 0:
             continue
         model = factory().fit(features[train], groups[train], labels[train])

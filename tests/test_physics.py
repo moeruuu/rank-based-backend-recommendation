@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.benchmark.physics import gate_success, layer_quality
+from src.benchmark.physics import gate_success, layer_quality, layer_tokens
 
 CALIBRATION = Path("data/calibration/gate_calibration.csv")
 TRANSPILED = Path("data/transpiled")
@@ -86,6 +86,68 @@ class TestPhysicsMatchesCommittedScores(unittest.TestCase):
         circuit = next(iter(self.circuits.values()))
         with self.assertRaises((KeyError, ValueError)):
             gate_success(circuit, lambda name, qubits: (_ for _ in ()).throw(KeyError(name)))
+
+
+class TestLayerTokens(unittest.TestCase):
+    """Tokens are what a sequence model will read, so their contract is tested directly."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            cls.circuits = load_circuits()
+        except ModuleNotFoundError:
+            raise unittest.SkipTest("qiskit is not installed")
+        if not cls.circuits:
+            raise unittest.SkipTest("no transpiled circuits in the repository")
+
+    def _error_of(self):
+        def error_of(gate_name, qubits):
+            return 0.01 if len(tuple(qubits)) == 2 else 0.001
+
+        return error_of
+
+    def test_one_token_per_layer_and_gate_counts_agree(self):
+        error_of = self._error_of()
+        for (circuit_id, backend), circuit in self.circuits.items():
+            tokens = layer_tokens(circuit, error_of)
+            quality = layer_quality(circuit, error_of)
+            self.assertEqual(len(tokens), quality["num_layers"], circuit_id)
+            self.assertEqual(sum(token["num_gates"] for token in tokens),
+                             quality["total_gates"], f"{circuit_id}/{backend}")
+
+    def test_token_values_are_consistent(self):
+        for circuit in self.circuits.values():
+            for token in layer_tokens(circuit, self._error_of()):
+                self.assertEqual(token["num_gates"], len(token["gate_names"]))
+                self.assertGreaterEqual(token["num_gates"], 1)
+                self.assertGreaterEqual(token["num_qubits_touched"], 1)
+                self.assertLessEqual(token["num_qubits_touched"], circuit.num_qubits)
+                self.assertTrue(0.0 <= token["mean_error"] <= token["max_error"] < 1.0)
+                self.assertTrue(0.0 <= token["layer_error"] < 1.0)
+                self.assertGreaterEqual(token["two_qubit_gates"], 0)
+                self.assertLessEqual(token["two_qubit_gates"], token["num_gates"])
+
+    def test_two_qubit_count_matches_cx_gates(self):
+        for circuit in self.circuits.values():
+            tokens = layer_tokens(circuit, self._error_of())
+            cx_from_tokens = sum(token["two_qubit_gates"] for token in tokens)
+            cx_from_circuit = sum(1 for item in circuit.data if item.operation.name == "cx")
+            self.assertEqual(cx_from_tokens, cx_from_circuit)
+
+    def test_gate_names_are_the_operations_carried_by_the_layer(self):
+        circuit = next(iter(self.circuits.values()))
+        allowed = {item.operation.name for item in circuit.data}
+        for token in layer_tokens(circuit, self._error_of()):
+            self.assertTrue(set(token["gate_names"]) <= allowed)
+            self.assertNotIn("measure", token["gate_names"])
+            self.assertNotIn("barrier", token["gate_names"])
+
+    def test_circuit_without_gates_gives_no_token(self):
+        from qiskit import QuantumCircuit
+
+        empty = QuantumCircuit(2, 2)
+        empty.measure([0, 1], [0, 1])
+        self.assertEqual(layer_tokens(empty, self._error_of()), [])
 
 
 if __name__ == "__main__":

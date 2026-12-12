@@ -174,11 +174,53 @@ mô hình, xác nhận QFT không phân biệt được thiết bị.
    baseline một cách rõ ràng trước khi tăng độ phức tạp mô hình. Việc đáng làm trước là
    cải thiện transfer sang thiết bị thật và top-1.
 
+### 8.1. Ablation feature (Test A, mạch chưa thấy)
+
+`python -m scripts.run_benchmark_eval --ablation` → `data/benchmark/ablation.csv`
+
+| Bộ feature | Số feature | Spearman (CI 95 %) | Top-1 | NDCG@2 |
+|---|---|---|---|---|
+| full | 24 | 0,868 [0,811; 0,912] | 0,375 | 0,913 |
+| no_t1_t2 | 22 | 0,864 [0,813; 0,907] | 0,250 | 0,870 |
+| circuit_only | 8 | **−0,084** [−0,231; 0,031] | 0,000 | 0,468 |
+| device_only | 9 | 0,862 [0,822; 0,896] | 0,500 | 0,857 |
+| physics_only | 7 | **0,870** [0,833; 0,904] | 0,333 | 0,818 |
+| no_physics | 18 | 0,869 [0,836; 0,899] | 0,458 | 0,896 |
+
+- **Bỏ `t1`/`t2` không mất gì** (0,868 → 0,864, CI chồng lấn). Đúng như dự đoán ở mục 7:
+  hai cột này là metadata, không tham gia sinh nhãn. Nên bỏ hẳn khỏi feature set để mô
+  hình không học một tín hiệu không tồn tại.
+- **`circuit_only` cho Spearman −0,084**: mô hình chỉ thấy mạch thì không xếp hạng được
+  thiết bị nào. Đây là kiểm tra hợp lệ — nếu nó ra số dương, tức là có leakage.
+- **`device_only` ≈ `physics_only` ≈ full**: thông tin nằm ở calibration thiết bị; feature
+  cấu trúc mạch không thêm gì. Bộ 7 feature (physics + baseline) đạt 0,870 với CI hẹp hơn
+  full 24 feature.
+- **`no_physics` = 0,869**: mô hình tự học lại được từ feature thiết bị, tức physics prior
+  không còn là nguồn thông tin duy nhất — nhưng cũng cho thấy lợi thế của nó là rất nhỏ.
+
+### 8.2. Learning curve (Test A, mạch chưa thấy)
+
+`--learning-curve 50,100,300,672` → `data/benchmark/learning_curve.csv`
+
+| Cặp train | Số mạch train | Spearman (CI 95 %) |
+|---|---|---|
+| 56 | 2 | 0,722 [0,548; 0,836] |
+| 112 | 4 | 0,855 [0,784; 0,914] |
+| 308 | 11 | 0,865 [0,815; 0,909] |
+| 672 | 24 | 0,868 [0,811; 0,912] |
+
+Đường cong **bão hoà quanh 110–300 cặp**: từ 112 lên 672 chỉ tăng 0,013 với CI chồng lấn.
+Câu trả lời định lượng cho câu hỏi "quy mô bài toán": với feature hiện tại, thêm mẫu
+không còn cải thiện thứ hạng — nút cổ chai là **độ phân giải nhãn và chất lượng feature**,
+không phải số dòng. Muốn chứng minh một mô hình lớn (LSTM/Transformer) là cần thiết thì
+phải đổi chế độ bài toán (mạch sâu hơn, nhiều họ mạch hơn), không phải nhân bản dữ liệu.
+
 ## 9. Việc còn lại
 
 - Top-1 trên 28 ứng viên: thử feature tương tác (mạch × thiết bị) hoặc listwise loss;
   hiện model chỉ học từ chênh lệch cặp nên bỏ qua độ lớn tuyệt đối.
 - Test B yếu: kiểm tra xem thiếu relaxation/crosstalk trong thiết bị tổng hợp có phải
   nguyên nhân (thử thêm nhiễu phi-depolarizing rồi đo lại transfer).
-- Learning curve theo số cặp (50 / 100 / 300 / 672) để định lượng "cần bao nhiêu dữ liệu".
-- Sau đó mới tới LSTM/Transformer, dùng `physics.layer_tokens()` làm đầu vào chuỗi.
+- Bỏ `t1`/`t2` khỏi `FEATURE_COLUMNS` sau khi ablation đã xác nhận chúng vô dụng.
+- Sau đó mới tới LSTM/Transformer, dùng `physics.layer_tokens()` làm đầu vào chuỗi
+  (hàm và test đã có, hiện chưa có mô hình nào gọi).
