@@ -3,34 +3,19 @@ from qiskit.circuit.random import random_circuit
 
 
 def create_random_circuit(n, depth, seed):
-    """
-    Generate a random quantum circuit.
-
-    Args:
-        n: Number of qubits.
-        depth: Requested random circuit depth.
-        seed: Random seed for reproducibility.
-
-    Returns:
-        QuantumCircuit
-    """
-
-    if n < 1:
-        raise ValueError("Number of qubits must be positive.")
+    if n < 1 or n > 5:
+        raise ValueError("Number of qubits must be between 1 and 5.")
 
     if depth < 1:
         raise ValueError("Circuit depth must be positive.")
 
-    qc = random_circuit(
+    return random_circuit(
         num_qubits=n,
         depth=depth,
         max_operands=2,
         measure=False,
         seed=seed
     )
-
-    return qc
-
 
 if __name__ == "__main__":
 
@@ -40,7 +25,7 @@ if __name__ == "__main__":
         seed=42
     )
 
-    print("\n===== RANDOM CIRCUIT =====")
+    print("\nRANDOM CIRCUIT")
     print(circuit.draw())
 
     print("Number of qubits:", circuit.num_qubits)
