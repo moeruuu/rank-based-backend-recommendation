@@ -24,3 +24,12 @@ __pycache__/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Benchmark datasets: raw runs and transpiled circuits are derived and rebuild in
+# under a minute with scripts.build_benchmark, so they stay out of the repository.
+data/benchmark*/runs.csv
+data/benchmark*/transpiled/
+
+# The relaxation experiment keeps only its two result files, copied into
+# data/benchmark/relaxed_*.csv; everything else there is regenerated.
+data/benchmark-relaxed/

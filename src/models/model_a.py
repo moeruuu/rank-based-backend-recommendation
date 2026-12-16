@@ -1,17 +1,22 @@
 
+import argparse
 import json
-import math
+import sys
 from pathlib import Path
 
 import pandas as pd
 from qiskit import qpy
-
 
 # ==========================================
 # 1. PROJECT PATHS
 # ==========================================
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# Allow the documented `python src/models/model_a.py` as well as `python -m src.models.model_a`.
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.benchmark.physics import gate_success
 
 GATE_FILE = PROJECT_ROOT / "data/calibration/gate_calibration.csv"
 TRANSPILED_DIR = PROJECT_ROOT / "data/transpiled"
@@ -26,9 +31,9 @@ OUTPUT_FILE = OUTPUT_DIR / "model_a_scores.csv"
 # 2. LOAD CALIBRATION DATA
 # ==========================================
 
-def load_gate_calibration():
+def load_gate_calibration(gate_file=GATE_FILE):
 
-    df = pd.read_csv(GATE_FILE)
+    df = pd.read_csv(gate_file)
 
     calibration = {}
 
@@ -63,70 +68,32 @@ def calculate_success_probability(
     backend_name,
     calibration
 ):
+    """Gate-level success probability; the maths lives in src/benchmark/physics.py."""
 
-    log_probability = 0.0
-    gate_count = 0
-
-    ignored_gates = {
-        "barrier",
-        "measure",
-        "delay"
-    }
-
-    for instruction in circuit.data:
-
-        operation = instruction.operation
-        gate_name = operation.name
-
-        if gate_name in ignored_gates:
-            continue
-
-        physical_qubits = tuple(
-            circuit.find_bit(qubit).index
-            for qubit in instruction.qubits
-        )
-
-        key = (
-            backend_name,
-            gate_name,
-            physical_qubits
-        )
-
+    def error_of(gate_name, physical_qubits):
+        key = (backend_name, gate_name, physical_qubits)
         if key not in calibration:
-            raise KeyError(
-                f"Missing calibration: {key}"
-            )
+            raise KeyError(f"Missing calibration: {key}")
+        return calibration[key]
 
-        gate_error = calibration[key]
-
-        # Accumulate log probability to avoid
-        # numerical underflow for large circuits.
-        log_probability += math.log1p(-gate_error)
-
-        gate_count += 1
-
-    success_probability = math.exp(log_probability)
-
-    return {
-        "gate_count": gate_count,
-        "log_success_probability": log_probability,
-        "success_probability": success_probability
-    }
+    return gate_success(circuit, error_of)
 
 
 # ==========================================
 # 4. LOAD TRANSPILED CIRCUITS
 # ==========================================
 
-def load_transpiled_circuits():
+def load_transpiled_circuits(directory=TRANSPILED_DIR):
+
+    directory = Path(directory)
 
     circuit_files = sorted(
-        TRANSPILED_DIR.glob("*.qpy")
+        directory.glob("*.qpy")
     )
 
     if not circuit_files:
         raise FileNotFoundError(
-            f"No QPY files found in {TRANSPILED_DIR}"
+            f"No QPY files found in {directory}"
         )
 
     circuits = {}
@@ -156,12 +123,22 @@ def load_transpiled_circuits():
 # 5. RUN MODEL A
 # ==========================================
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Model A: gate-level success probability")
+    parser.add_argument("--gate-file", default=str(GATE_FILE))
+    parser.add_argument("--transpiled-dir", default=str(TRANSPILED_DIR))
+    parser.add_argument("--output", default=str(OUTPUT_FILE))
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+
+    args = parse_args(argv)
 
     print("========== MODEL A STARTED ==========")
 
-    calibration = load_gate_calibration()
-    circuits = load_transpiled_circuits()
+    calibration = load_gate_calibration(args.gate_file)
+    circuits = load_transpiled_circuits(args.transpiled_dir)
 
     print("Calibration records:", len(calibration))
     print("Transpiled circuits:", len(circuits))
@@ -210,7 +187,9 @@ def main():
         ["circuit_id", "rank"]
     )
 
-    df.to_csv(OUTPUT_FILE, index=False)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(output, index=False)
 
     print("\n========== MODEL A SUMMARY ==========")
     print("Total predictions:", len(df))
@@ -233,7 +212,7 @@ def main():
             ].to_string(index=False)
         )
 
-    print("\nCSV saved to:", OUTPUT_FILE)
+    print("\nCSV saved to:", args.output)
     print("\nModel A completed successfully!")
 
 

@@ -1,15 +1,19 @@
 
+import argparse
 import ast
 import json
-import math
+import sys
 from pathlib import Path
 
 import pandas as pd
 from qiskit import qpy
-from qiskit.converters import circuit_to_dag
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# Allow the documented `python src/models/model_b.py` as well as `python -m src.models.model_b`.
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.benchmark.physics import layer_quality
 
 GATE_FILE = PROJECT_ROOT / "data/calibration/gate_calibration.csv"
 TRANSPILED_DIR = PROJECT_ROOT / "data/transpiled"
@@ -17,11 +21,9 @@ OUTPUT_DIR = PROJECT_ROOT / "data/processed"
 
 OUTPUT_FILE = OUTPUT_DIR / "model_b_scores.csv"
 
-IGNORED_GATES = {"barrier", "measure", "delay"}
 
-
-def load_gate_calibration():
-    df = pd.read_csv(GATE_FILE)
+def load_gate_calibration(gate_file=GATE_FILE):
+    df = pd.read_csv(gate_file)
 
     calibration = {}
 
@@ -46,12 +48,13 @@ def load_gate_calibration():
     return calibration
 
 
-def load_transpiled_circuits():
-    circuit_files = sorted(TRANSPILED_DIR.glob("*.qpy"))
+def load_transpiled_circuits(directory=TRANSPILED_DIR):
+    directory = Path(directory)
+    circuit_files = sorted(directory.glob("*.qpy"))
 
     if not circuit_files:
         raise FileNotFoundError(
-            f"No QPY files found in {TRANSPILED_DIR}"
+            f"No QPY files found in {directory}"
         )
 
     circuits = {}
@@ -73,88 +76,31 @@ def load_transpiled_circuits():
 
 
 def calculate_layer_error(circuit, backend_name, calibration):
-    dag = circuit_to_dag(circuit)
+    """Layer-aware quality; the maths lives in src/benchmark/physics.py."""
 
-    layer_results = []
+    def error_of(gate_name, physical_qubits):
+        key = (backend_name, gate_name, physical_qubits)
+        if key not in calibration:
+            raise KeyError(f"Missing calibration: {key}")
+        return calibration[key]
 
-    for layer_index, layer in enumerate(dag.layers()):
-        operation_nodes = layer["graph"].op_nodes()
-
-        gate_errors = []
-
-        for node in operation_nodes:
-            if node.name in IGNORED_GATES:
-                continue
-
-            physical_qubits = tuple(
-                circuit.find_bit(qubit).index
-                for qubit in node.qargs
-            )
-
-            key = (
-                backend_name,
-                node.name,
-                physical_qubits
-            )
-
-            if key not in calibration:
-                raise KeyError(
-                    f"Missing calibration: {key}"
-                )
-
-            gate_errors.append(calibration[key])
-
-        if not gate_errors:
-            continue
-
-        # Probability that at least one gate in this layer fails.
-        layer_success = math.prod(
-            1.0 - error for error in gate_errors
-        )
-
-        layer_error = 1.0 - layer_success
-
-        layer_results.append({
-            "layer_index": layer_index,
-            "gate_count": len(gate_errors),
-            "layer_error": layer_error,
-            "layer_success": layer_success
-        })
-
-    if not layer_results:
-        raise ValueError(
-            f"No valid gates found in {circuit.name}"
-        )
-
-    num_layers = len(layer_results)
-
-    mean_layer_error = sum(
-        item["layer_error"] for item in layer_results
-    ) / num_layers
-
-    mean_layer_success = 1.0 - mean_layer_error
-
-    return {
-        "num_layers": num_layers,
-        "total_gates": sum(
-            item["gate_count"] for item in layer_results
-        ),
-        "mean_layer_error": mean_layer_error,
-        "mean_layer_success": mean_layer_success,
-        "max_layer_error": max(
-            item["layer_error"] for item in layer_results
-        ),
-        "layer_error_std": pd.Series(
-            [item["layer_error"] for item in layer_results]
-        ).std(ddof=0)
-    }
+    return layer_quality(circuit, error_of)
 
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Model B: layer-aware quality metric")
+    parser.add_argument("--gate-file", default=str(GATE_FILE))
+    parser.add_argument("--transpiled-dir", default=str(TRANSPILED_DIR))
+    parser.add_argument("--output", default=str(OUTPUT_FILE))
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     print("========== MODEL B STARTED ==========")
 
-    calibration = load_gate_calibration()
-    circuits = load_transpiled_circuits()
+    calibration = load_gate_calibration(args.gate_file)
+    circuits = load_transpiled_circuits(args.transpiled_dir)
 
     print("Calibration records:", len(calibration))
     print("Transpiled circuits:", len(circuits))
@@ -197,8 +143,9 @@ def main():
 
     df = df.sort_values(["circuit_id", "rank"])
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    df.to_csv(OUTPUT_FILE, index=False)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(output, index=False)
 
     print("\n========== MODEL B SUMMARY ==========")
     print("Total predictions:", len(df))
@@ -218,7 +165,7 @@ def main():
             ].to_string(index=False)
         )
 
-    print("\nCSV saved to:", OUTPUT_FILE)
+    print("\nCSV saved to:", args.output)
     print("Model B completed successfully!")
 
 

@@ -1,0 +1,6 @@
+model,device_order_spearman,predicted_winners,most_common_winner,most_common_share,mean_rank_std
+baseline_calibration,0.8,1,fake_athens,1.0,0.4428377862857139
+model_a_gate_success,-0.3999999999999999,2,fake_lima,0.7142857142857143,0.7504867141223633
+model_b_layer_quality,-0.3999999999999999,2,fake_lima,0.7857142857142857,0.7363542832409797
+pairwise_logistic,1.0,2,fake_athens,0.8333333333333334,0.33294633705457577
+listwise_softmax,1.0,2,fake_athens,0.8095238095238095,0.42824130580197517

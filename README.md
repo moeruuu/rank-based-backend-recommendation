@@ -8,5 +8,8 @@ Project cung cấp calibration và feature extraction cho 4 fake quantum backend
 - Cài dependencies: `python -m pip install numpy pandas scipy 'qiskit>=2,<3' 'qiskit-aer>=0.15' 'qiskit-ibm-runtime>=0.35'`
 - Chạy tests: `python -m unittest discover -s tests -v`
 - Chạy pipeline: `python -m scripts.run_pipeline --shots 4096 --seeds 42 100 202`
+- Chạy benchmark dataset (24 mạch × 28 thiết bị = 672 cặp): `python -m scripts.build_benchmark --protocol-label --jobs 8`
+- Chấm điểm mọi mô hình trên benchmark: `python -m scripts.run_benchmark_eval`
+- Protocol và mô tả dataset: [docs/benchmark-protocol.md](docs/benchmark-protocol.md), [docs/benchmark-dataset.md](docs/benchmark-dataset.md)
 
 Các file kết quả sinh trong `data/results/`. **Không coi dự đoán baseline là ground truth.**
