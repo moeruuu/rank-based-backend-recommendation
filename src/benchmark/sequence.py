@@ -130,98 +130,154 @@ class AttentionPoolRanker:
             self.scale_ = np.where(scale > 0, scale, 1.0)
         return (matrix - self.mean_) / self.scale_
 
+    
     def _forward(self, matrix: np.ndarray) -> tuple[float, np.ndarray, np.ndarray, np.ndarray]:
         """Return (score, d_score/d_w, d_score/d_v, attention weights)."""
         if self.weights is None or self.query is None:
             raise ValueError("Model is not fitted")
+
         logits = matrix @ self.query
         attention = np.exp(logits - logits.max())
         attention /= attention.sum()
+
         pooled = attention @ matrix
         per_layer = matrix @ self.weights
         score = float(pooled @ self.weights)
-        grad_query = float(attention @ per_layer) * (
-            matrix - pooled) * attention[:, None]
-        return score, pooled, grad_query.sum(axis=0), attention
 
-    def fit(self, sequences, groups, relevance) -> "AttentionPoolRanker":
-        if not (len(sequences) == len(groups) == len(relevance)):
-            raise ValueError("sequences, groups and relevance must have the same length")
+        # Correct gradient of score with respect to attention query.
+        grad_query = (
+            attention[:, None]
+            * (per_layer - score)[:, None]
+            * matrix
+        ).sum(axis=0)
+
+        return score, pooled, grad_query, attention
+
+
+    def fit(self, sequences: list[np.ndarray], groups: np.ndarray,
+            relevance: np.ndarray) -> "AttentionPoolRanker":
+        if not sequences:
+            raise ValueError("No sequences provided")
+
         groups = np.asarray(groups)
         relevance = np.asarray(relevance, dtype=float)
-        unique = np.unique(groups)
-        if len(unique) < 2:
-            raise ValueError("Need candidates from at least two circuits")
-        self.n_groups = len(unique)
-        stacked = np.concatenate([np.asarray(sequence, dtype=float) for sequence in sequences])
-        self.mean_ = stacked.mean(axis=0)
-        spread = stacked.std(axis=0)
-        self.scale_ = np.where(spread > 0, spread, 1.0)
-        standardised = [(np.asarray(sequence, dtype=float) - self.mean_) / self.scale_
-                        for sequence in sequences]
-        indices = [np.flatnonzero(groups == group) for group in unique]
-        targets = []
-        for index in indices:
-            weights = np.exp((relevance[index] - relevance[index].max()) / self.temperature)
-            targets.append(weights / weights.sum())
+
+        if len(sequences) != len(groups) or len(groups) != len(relevance):
+            raise ValueError("sequences, groups and relevance must have equal lengths")
+
+        if not np.isfinite(relevance).all():
+            raise ValueError("relevance must contain finite values")
+
+        all_tokens = np.concatenate(sequences, axis=0)
+        self.mean_ = all_tokens.mean(axis=0)
+        scale = all_tokens.std(axis=0)
+        self.scale_ = np.where(scale > 0, scale, 1.0)
+
+        standardised = [
+            self._standardise(sequence) for sequence in sequences
+        ]
 
         self.weights = np.zeros(standardised[0].shape[1])
         self.query = np.zeros(standardised[0].shape[1])
+
+        unique_groups = np.unique(groups)
+        group_indices = [
+            np.flatnonzero(groups == group) for group in unique_groups
+        ]
+
+        targets = []
+        valid_indices = []
+
+        for indices in group_indices:
+            target = relevance[indices]
+            if target.sum() <= 0:
+                continue
+            targets.append(target / target.sum())
+            valid_indices.append(indices)
+
+        if not valid_indices:
+            raise ValueError("No groups have positive relevance")
+
+        self.n_groups = len(valid_indices)
+
         for _ in range(self.epochs):
             grad_w = self.l2 * self.weights
             grad_v = self.l2 * self.query
-            for index, target in zip(indices, targets):
-                scores, pooled, grad_query, _ = zip(*(self._forward(standardised[i]) for i in index))
-                scores = np.asarray(scores)
+
+            for indices, target in zip(valid_indices, targets):
+                outputs = [
+                    self._forward(standardised[i]) for i in indices
+                ]
+                scores = np.array([item[0] for item in outputs])
+                pooled = [item[1] for item in outputs]
+                grad_queries = [item[2] for item in outputs]
+
                 probabilities = np.exp(scores - scores.max())
                 probabilities /= probabilities.sum()
+
                 delta = probabilities - target
-                grad_w += sum(d * p for d, p in zip(delta, pooled))
-                grad_v += sum(d * g for d, g in zip(delta, grad_query))
-            self.weights -= self.learning_rate * grad_w / len(indices)
-            self.query -= self.learning_rate * grad_v / len(indices)
+
+                grad_w += sum(
+                    d * p for d, p in zip(delta, pooled)
+                )
+                grad_v += sum(
+                    d * g for d, g in zip(delta, grad_queries)
+                )
+
+            self.weights -= self.learning_rate * grad_w / self.n_groups
+            self.query -= self.learning_rate * grad_v / self.n_groups
+
         return self
 
-    def predict(self, sequences) -> np.ndarray:
-        if self.weights is None:
+    def predict(self, sequences: list[np.ndarray]) -> np.ndarray:
+        if self.weights is None or self.query is None:
             raise ValueError("Model is not fitted")
+
         scores = []
         for sequence in sequences:
-            matrix = (np.asarray(sequence, dtype=float) - self.mean_) / self.scale_
-            logits = matrix @ self.query
-            attention = np.exp(logits - logits.max())
-            attention /= attention.sum()
-            scores.append(float((attention @ matrix) @ self.weights))
+            standardised = self._standardise(sequence)
+            score, _, _, _ = self._forward(standardised)
+            scores.append(score)
+
         return np.asarray(scores)
 
+    
+def fit_sequences_out_of_fold(
+    sequences: list[np.ndarray],
+    table: pd.DataFrame,
+    fold_of: dict,
+    model_factory,
+) -> np.ndarray:
+    """Train sequence rankers out-of-fold, grouping by circuit."""
+    predictions = np.full(len(table), np.nan)
 
-def fit_sequences_out_of_fold(sequences, labels: pd.DataFrame, fold_of: dict,
-                              model_factory=None, max_train_circuits: int | None = None,
-                              seed: int = 0, label_column: str = "ground_truth_relevance") -> np.ndarray:
-    """Same grouped CV as the tabular models, for models that read token matrices."""
-    import random
+    circuit_ids = table["circuit_id"].to_numpy()
+    relevance = table["ground_truth_relevance"].to_numpy(dtype=float)
 
-    factory = model_factory or (lambda: AttentionPoolRanker())
-    groups = labels["circuit_id"].to_numpy()
-    relevance = labels[label_column].to_numpy(dtype=float)
-    missing = sorted(set(groups) - set(fold_of))
-    if missing:
-        raise ValueError(f"Fold assignment missing for circuits: {missing[:5]}")
-    folds = np.array([fold_of[circuit] for circuit in groups])
-    scores = np.full(len(labels), np.nan)
-    for fold in np.unique(folds):
-        test = folds == fold
-        train = ~test
-        if max_train_circuits is not None:
-            pool = sorted(set(groups[train]))
-            random.Random(f"{seed}:{int(fold)}").shuffle(pool)
-            keep = set(pool[:max_train_circuits])
-            train = train & np.array([group in keep for group in groups])
-        if not train.any() or not test.any():
-            continue
-        model = factory().fit([sequences[i] for i in np.flatnonzero(train)], groups[train],
-                              relevance[train])
-        scores[test] = model.predict([sequences[i] for i in np.flatnonzero(test)])
-    if np.isnan(scores).any():
-        raise ValueError("Some pairs were never predicted; check the fold assignment")
-    return scores
+    for fold in sorted(set(fold_of.values())):
+        train_idx = np.array([
+            i for i, circuit in enumerate(circuit_ids)
+            if fold_of[circuit] != fold
+        ])
+        test_idx = np.array([
+            i for i, circuit in enumerate(circuit_ids)
+            if fold_of[circuit] == fold
+        ])
+
+        model = model_factory()
+
+        model.fit(
+            [sequences[i] for i in train_idx],
+            circuit_ids[train_idx],
+            relevance[train_idx],
+        )
+
+        predictions[test_idx] = model.predict(
+            [sequences[i] for i in test_idx]
+        )
+
+    if not np.isfinite(predictions).all():
+        raise ValueError("Some out-of-fold predictions are missing or non-finite")
+
+    return predictions
+
