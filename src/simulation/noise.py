@@ -72,6 +72,14 @@ def distribution_fidelity(p: np.ndarray, q: np.ndarray) -> float:
 def total_variation_distance(p: np.ndarray, q: np.ndarray) -> float:
     return float(0.5 * np.abs(p - q).sum())
 
+def infer_circuit_type(circuit_id: str) -> str:
+    if circuit_id.startswith("bv_"):
+        return "bernstein_vazirani"
+
+    if circuit_id.startswith("qaoa_"):
+        return "qaoa"
+
+    return circuit_id.split("_", 1)[0]
 
 def run_simulation(circuits_dir="data/circuits", output_dir="data/results", shots=DEFAULT_SHOTS,
                    seeds=DEFAULT_SEEDS, optimization_level=1, backend_names=None):
@@ -113,7 +121,7 @@ def run_simulation(circuits_dir="data/circuits", output_dir="data/results", shot
                 observed = observed_probabilities(counts, circuit.num_qubits)
                 rows.append({
                     "circuit_id": circuit_id,
-                    "circuit_type": circuit_id.split("_")[0],
+                    "circuit_type": infer_circuit_type(circuit_id),
                     "num_qubits": circuit.num_qubits,
                     "backend_name": name,
                     "seed": int(seed),
