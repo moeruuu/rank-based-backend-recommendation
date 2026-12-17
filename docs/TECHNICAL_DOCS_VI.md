@@ -217,91 +217,138 @@ ranking evaluation. Vì vậy, cần giữ thống nhất tên backend,
 `circuit_id`, cấu trúc thư mục và phiên bản Qiskit giữa các thành viên.
  
 ## 4. Phần công việc Member 2 -- Baseline Models và Backend Ranking
- 
-> **Member 2 điền phần này.** Thay các nội dung trong dấu `[Điền ...]`
-> bằng thông tin đúng với code và kết quả thực tế. Nếu một chức năng
-> chưa hoàn thành, ghi rõ `Chưa triển khai` hoặc `Chưa kiểm thử`; không
-> ghi kết quả dự kiến như kết quả thực nghiệm.
->
-> Mô tả kỹ thuật chung của baseline độc lập hiện có xem ở mục 9.
- 
+
+> Mô tả kỹ thuật chung của baseline độc lập có từ trước xem ở mục 9. Mọi con số dưới đây
+> lấy từ `data/benchmark/eval_results.csv` (Baseline A/B, ranker học) và
+> `data/benchmark/model_c_*.csv` (Model C); chưa có kết quả nào trên phần cứng thật.
+
 ### 4.1. Mục tiêu và phạm vi
- 
-Member 2 phụ trách xây dựng các phương pháp dự đoán điểm backend và xếp
-hạng backend cho từng quantum circuit, dựa trên calibration data và
-circuit features do Member 1 bàn giao.
- 
+
+Member 2 xây dựng các phương pháp dự đoán điểm backend và xếp hạng backend cho từng quantum
+circuit, chỉ từ calibration và đặc trưng circuit.
+
 **Phạm vi thực hiện:**
-[Điền các chức năng Member 2 thực sự phụ trách.]
- 
+
+-   Baseline A và Baseline B: tính điểm vật lý (`src/benchmark/physics.py`, chạy qua
+    `src/models/model_a.py`, `src/models/model_b.py`).
+-   Model C (Random Forest, scikit-learn): `src/models/model_c.py`, đánh giá nhiều seed bằng
+    `scripts/run_model_c.py`.
+-   Cả ba được chấm trên cùng bộ benchmark 42 mạch × 28 thiết bị và cùng độ đo tie-aware
+    (mục 15), nên số liệu so sánh trực tiếp được.
+
 ### 4.2. Dữ liệu đầu vào
- 
+
 | Tệp dữ liệu | Mục đích sử dụng | Trạng thái |
 |-------------|------------------|------------|
-| `data/calibration/backend_summary.csv` | Thông tin tổng quan backend | [Đã dùng/Chưa dùng/Ghi chú] |
-| `data/calibration/qubit_calibration.csv` | Thông số calibration từng qubit | [Đã dùng/Chưa dùng/Ghi chú] |
-| `data/calibration/gate_calibration.csv` | Gate error và duration | [Đã dùng/Chưa dùng/Ghi chú] |
-| `data/circuits/circuit_features.csv` | Đặc trưng của từng circuit | [Đã dùng/Chưa dùng/Ghi chú] |
-| `data/results/ground_truth.csv` | Nhãn đánh giá từ simulation | [Có dùng hay không; giải thích] |
- 
-### 4.3. Baseline A -- Gate và Readout Error
- 
--   **File triển khai:**
-    `[Điền đường dẫn file, ví dụ src/ranking/baseline.py]`
--   **Ý tưởng:** [Mô tả cách tính điểm.]
--   **Công thức:** [Điền công thức đúng theo code.]
--   **Các feature sử dụng:** [Điền feature thực tế.]
--   **Cách chuyển score thành ranking:** [Điền quy tắc sắp xếp và xử lý
-    trường hợp bằng điểm.]
+| `data/calibration/gate_calibration.csv` | Gate error của 4 backend thật cho `model_a.py`, `model_b.py` | Đã dùng |
+| `data/benchmark/devices.json` | Calibration của 28 thiết bị (4 thật + 24 tổng hợp) | Đã dùng (qua bảng feature) |
+| `data/benchmark/features.csv` | Bảng 1 176 cặp mạch-thiết bị: feature và nhãn | Đã dùng cho Model C |
+| `data/benchmark/ground_truth.csv` | `mean_fidelity` làm nhãn huấn luyện của Model C | Chỉ dùng ở các fold huấn luyện, không bao giờ ở fold kiểm thử |
+| `data/benchmark/splits.json` | 5 fold nhóm theo mạch; 4 thiết bị thật là tập Test B | Đã dùng |
+
+### 4.3. Baseline A -- Gate error (xác suất thành công của cổng)
+
+-   **File triển khai:** `src/models/model_a.py`; công thức ở `src/benchmark/physics.py::gate_success`.
+-   **Ý tưởng:** circuit đã biên dịch thành công khi mọi cổng thành công, các cổng độc lập.
+-   **Công thức:** `log P = Σ log(1 − ε_gate)` trên mọi cổng của circuit sau biên dịch, bỏ
+    `barrier`, `measure`, `delay`; `ε_gate` lấy theo từng gate và từng cặp qubit vật lý.
+-   **Các feature sử dụng:** gate error theo cổng và qubit. **Không có sai số đọc.** Số hạng
+    đọc chỉ có trong `calibration_baseline_score`
+    (`(1−p1)^n1 · (1−p2)^n2 · (1−p_readout)^n` với p trung bình theo thiết bị), cột nằm trong bảng feature
+    và là mô hình `baseline_calibration` ở các bảng kết quả.
+-   **Cách chuyển score thành ranking:** xếp giảm dần theo score; hòa thì theo tên backend
+    (`rank_within_group`, xác định).
+
 ### 4.4. Baseline B -- EPLG-like / Circuit-aware Baseline
- 
--   **File triển khai:** `[Điền đường dẫn file]`
--   **Ý tưởng:** [Giải thích cách baseline xem xét cấu trúc/layer của
-    circuit.]
--   **Công thức hoặc thuật toán:** [Điền công thức/diễn giải từng
-    bước.]
--   **Các thông số calibration sử dụng:** [Điền các trường thực tế.]
--   **Điểm khác biệt so với Baseline A:** [Điền phần khác biệt.]
+
+-   **File triển khai:** `src/models/model_b.py`; `physics.py::layers`, `layer_quality`.
+-   **Ý tưởng:** xét circuit theo từng lớp (DAG layer) thay vì từng cổng riêng lẻ.
+-   **Công thức:** với mỗi lớp, `layer_error = 1 − Π(1 − ε)` trên các cổng của lớp; điểm là
+    `mean_layer_error` (thấp là tốt), kèm `max_layer_error` và `layer_error_std`.
+-   **Các thông số calibration sử dụng:** gate error theo qubit/cặp qubit. Không dùng T1/T2 hay sai số đọc.
+-   **Khác Baseline A:** gộp theo lớp nên các cổng chạy song song không bị cộng dồn như chuỗi
+    tuần tự. Đây là xấp xỉ "kiểu EPLG" từ calibration, không phải layer fidelity đo bằng thực nghiệm.
+
 ### 4.5. Model C -- Machine Learning (Random Forest)
- 
--   **File triển khai:** `[Điền đường dẫn file]`
--   **Thư viện và phiên bản:**
-    `[Điền scikit-learn và phiên bản thực tế]`
--   **Input features:** [Liệt kê feature circuit và backend được đưa
-    vào model.]
--   **Target/label:** [Nêu rõ model dự đoán score, fidelity, rank hay
-    nhãn nào.]
--   **Cách chia train/test:** [Điền cách chia dữ liệu, random state và
-    lý do.]
--   **Các tham số Random Forest:** [Điền n_estimators, max_depth và các
-    tham số đã cấu hình.]
--   **Cách tạo ranking:** [Mô tả cách chuyển prediction thành thứ hạng
-    backend.]
+
+-   **File triển khai:** `src/models/model_c.py` (`RandomForestRanker`), `scripts/run_model_c.py`.
+-   **Thư viện và phiên bản:** scikit-learn 1.9.1 (`RandomForestRegressor`).
+-   **Input features:** 22 cột `FEATURE_COLUMNS` của `src/benchmark/features.py`: 8 cột cấu trúc circuit (số qubit, depth,
+    số cổng 1q/2q trước và sau biên dịch), 7 cột calibration thiết bị (trung bình/lớn nhất của sai
+    số 1q, 2q, đọc, bậc kết nối), 6 cột vật lý (kết quả Baseline A/B) và `calibration_baseline_score`.
+-   **Target/label:** `y = log10(1 − F + 10⁻³)` với F là `mean_fidelity` mô phỏng. Thang log để
+    GHZ (F ≈ 0,9) và QFT (F ≈ 0,999) cùng được học; xếp hạng theo `−y`.
+-   **Cách chia train/test:** Test A: 5 fold nhóm theo mạch (`splits.json`), mạch kiểm thử
+    không có mặt trong huấn luyện. Test B: huấn luyện trên 24 thiết bị tổng hợp, kiểm thử trên 4 backend thật.
+-   **Các tham số Random Forest:** `n_estimators=300`, `min_samples_leaf=2`, `max_features=0.5`,
+    `max_depth` không giới hạn. Cố định trước, không chỉnh trên dữ liệu kiểm thử. 5 seed (0–4).
+-   **Cách tạo ranking:** dự đoán `y` cho từng backend ứng viên của một mạch, xếp theo `−y`; độ lệch giữa các cây dùng làm độ bất định.
+
 ### 4.6. Kết quả và kiểm thử
- 
+
 | Nội dung kiểm tra | Kết quả thực tế | Bằng chứng / tệp output |
 |-------------------|-----------------|-------------------------|
-| Baseline A chạy thành công | [Điền] | [Điền] |
-| Baseline B chạy thành công | [Điền] | [Điền] |
-| Random Forest chạy thành công | [Điền] | [Điền] |
-| Tạo ranking cho mỗi circuit | [Điền] | [Điền] |
-| Xử lý missing/invalid data | [Điền] | [Điền] |
- 
+| Baseline A chạy thành công | Có, 42 mạch × 28 thiết bị | `eval_results.csv`, `data/processed/model_a_scores.csv`, `tests/test_physics.py` |
+| Baseline B chạy thành công | Có | `eval_results.csv`, `data/processed/model_b_scores.csv` |
+| Random Forest chạy thành công | Có, 5 seed × 3 bài test | `model_c_results.csv`, `tests/test_model_c.py` |
+| Tạo ranking cho mỗi circuit | Có, 42/42 mạch | `model_c_results.csv` |
+| Xử lý missing/invalid data | Gate error ngoài [0,1) gây `ValueError` (`physics.py`); NaN/inf đổi thành 0 trước khi đưa vào forest | `physics._validated`, `RandomForestRanker._clean` |
+
+**Spearman (trung bình 5 seed của Model C; `±` là độ lệch giữa các seed):**
+
+| Mô hình | Test A (28 ứng viên) | Test A4 (4 ứng viên) | Test B (thiết bị thật chưa thấy) |
+|---------|----------------------|----------------------|----------------------------------|
+| Baseline calibration | 0,859 | 0,646 | 0,287 |
+| Baseline A (gate) | 0,800 | 0,796 | 0,245 |
+| Baseline B (layer) | 0,790 | 0,791 | 0,198 |
+| Pairwise logistic | 0,894 | 0,802 | 0,395 |
+| Listwise softmax | 0,893 | 0,794 | 0,374 |
+| **Model C (RF)** | 0,888 ± 0,003 | 0,808 ± 0,016 | **0,593 ± 0,025** |
+
+Top-1 tie-tolerant của Model C: 0,505 (A), 0,771 (A4), 0,562 (B); Baseline A: 0,619, 0,714, 0,333.
+
+**Kiểm định ghép cặp (bootstrap theo mạch, khoảng tin cậy 95%, `model_c_paired.csv`):**
+
+-   Test B, Spearman: Model C hơn Baseline A **+0,347** [0,154; 0,544], hơn pairwise +0,198
+    [0,044; 0,352], hơn listwise +0,219 [0,061; 0,380]. Khoảng tin cậy đều loại trừ 0.
+-   Test A: Model C hơn Baseline A **+0,088** [0,046; 0,141], nhưng **ngang** pairwise/listwise
+    (−0,006, khoảng tin cậy chứa 0) và ngang baseline calibration (+0,029 [−0,008; 0,065]).
+-   Top-1 tie-tolerant ở Test A: Model C kém Baseline A (−0,114 [−0,262; 0,033]), chưa có ý nghĩa thống kê.
+-   Bỏ các feature vật lý (`forest_no_physics`): A 0,886, B 0,509; chênh ở B không có ý nghĩa
+    (+0,084 [−0,013; 0,183]), nên chưa chứng minh được feature vật lý giúp Model C.
+
 **Nhận xét:**
-[So sánh sơ bộ ba phương pháp. Chỉ nhận xét dựa trên kết quả đã chạy.]
- 
+
+1.  Lợi thế rõ nhất của Model C là Test B: học từ nhiều thiết bị tổng hợp giúp xếp hạng thiết bị
+    thật chưa thấy tốt hơn nhiều so với các công thức vật lý. Nhưng 0,593 vẫn thấp hơn Test A (0,888).
+2.  Trên mạch chưa thấy với thiết bị đã thấy (Test A), Model C ngang các ranker học của mục 15; không nên tuyên bố vượt.
+3.  Kết quả không nhạy với siêu tham số: đổi `min_samples_leaf`, `max_features`, `n_estimators` cho
+    Spearman 0,857–0,890 (A) và 0,532–0,611 (B) (`model_c_sensitivity.csv`).
+4.  Đường cong học (số mạch huấn luyện 5/10/20/33, Test A): 0,855 / 0,882 / 0,870 / 0,885, bão hòa sớm.
+5.  Độ quan trọng (impurity, thiên lệch về feature liên tục nên chỉ mang tính tham khảo): `depth` 0,26,
+    `single_qubit_gates` 0,15, `mean_layer_error` 0,13, `two_qubit_gates` 0,11.
+
 ### 4.7. Artifact bàn giao
- 
+
 | Tệp | Nội dung | Trạng thái |
 |-----|----------|------------|
-| `[Điền file]` | [Mô tả] | [Hoàn thành/Chưa hoàn thành] |
-| `[Điền file]` | [Mô tả] | [Hoàn thành/Chưa hoàn thành] |
- 
+| `src/models/model_c.py` | Random Forest ranker, giao diện tương thích `fit_out_of_fold` | Hoàn thành |
+| `scripts/run_model_c.py` | Test A/A4/B nhiều seed, bootstrap ghép cặp, độ quan trọng, đường cong học, độ nhạy siêu tham số | Hoàn thành |
+| `data/benchmark/model_c_results.csv` | Trung bình và độ lệch theo seed của mọi mô hình tham chiếu | Hoàn thành |
+| `data/benchmark/model_c_paired.csv` | Bootstrap ghép cặp của Model C với các mô hình khác | Hoàn thành |
+| `data/benchmark/model_c_{importance,learning,sensitivity}.csv` | Phân tích bổ sung | Hoàn thành |
+| `tests/test_model_c.py` | Kiểm thử Model C | Hoàn thành |
+
 ### 4.8. Giới hạn và hướng cải thiện
- 
-[Điền các giả định, hạn chế của baseline/model, vấn đề dữ liệu hoặc
-hướng cải thiện.]
- 
+
+-   Nhãn là mô phỏng Aer; thiết bị tổng hợp chỉ có nhiễu depolarizing nên không có relaxation, drift hay
+    crosstalk. Test B thực chất đo khả năng chuyển từ nhiễu depolarizing sang nhiễu `from_backend` của 4 thiết bị
+    thật, và chỉ có 4 ứng viên mỗi mạch.
+-   Chỉ 42 mạch (36 Random, 3 GHZ, 3 QFT), 3–5 qubit; QFT không phân biệt được thiết bị.
+    Khoảng tin cậy của top-1 rộng (SE ≈ 0,075).
+-   Chưa kiểm chứng trên phần cứng thật.
+-   Baseline A hiện chỉ gồm gate error; hướng cải thiện: thêm số hạng sai số đọc vào Baseline A để so công bằng với baseline calibration.
+
 ## 5. Phần công việc Member 3 -- Noise Simulation, Ground Truth và Ranking Evaluation
  
 > **Member 3 điền phần này.** Nội dung bên dưới là khung báo cáo. Cần
@@ -822,3 +869,52 @@ phải đánh số lại.
 5. Chỉ sau khi vượt được các mục trên mới nên thử LSTM/Transformer, dùng
     `physics.layer_tokens()` làm đầu vào chuỗi (hàm và test đã có, chưa mô hình nào gọi).
 -   **Hướng phát triển tiếp theo:** [Điền.]
+
+## 16. Prototype M5 -- Công cụ khuyến nghị backend
+
+### 16.1. Chức năng
+
+Công cụ nhận một circuit (OpenQASM 2/3 hoặc mạch mẫu GHZ/QFT/Random), biên dịch cho 4 backend
+thật (`fake_manila`, `fake_lima`, `fake_athens`, `fake_belem`), tính cùng bảng đặc trưng với
+benchmark, rồi xếp hạng backend bằng Model C và trả về mức tin cậy.
+
+| Thành phần | File |
+|------------|------|
+| Lõi (đọc mạch, đặc trưng, xếp hạng, tin cậy, đối chiếu Aer) | `src/recommender/core.py` |
+| Giao diện web (Streamlit) | `app/streamlit_app.py` |
+| Bảng độ tin cậy lịch sử | `scripts/calibrate_confidence.py` → `data/benchmark/recommender_confidence.csv` |
+| Kiểm thử | `tests/test_recommender.py` |
+
+Chạy: `streamlit run app/streamlit_app.py`. Mô hình được huấn luyện lại khi khởi động trên toàn bộ
+1 176 cặp (khoảng vài giây).
+
+### 16.2. Mức tin cậy
+
+Gồm bốn tín hiệu quan sát được, không phải xác suất đã hiệu chỉnh: tỷ lệ cây chọn cùng backend hạng 1
+(phiếu bầu), Model A có chọn cùng backend không, độ chênh fidelity dự đoán giữa hạng 1 và hạng 2, và cảnh
+báo ngoài vùng huấn luyện (số qubit, depth, cổng 2 qubit). Ngưỡng đặt trước (Cao: phiếu ≥ 0,7, đồng thuận,
+chênh ≥ 0,03, không cảnh báo). Bảng độ tin cậy lịch sử dùng dự đoán ngoài fold (huấn luyện không có mạch
+đó) của 42 mạch × 3 seed, xếp trong 4 backend thật:
+
+| Mức | Số mạch | Top-1 tie-tolerant |
+|-----|---------|--------------------|
+| Cao | 0 | không có mẫu |
+| Trung bình | 19 | 0,64 |
+| Thấp | 23 | 0,27 |
+
+Thứ tự đúng chiều (mức cao hơn đúng nhiều hơn), nhưng mẫu nhỏ và mức "Cao" chưa xuất hiện, nên không nên coi các con số này là chính xác.
+
+### 16.3. Kiểm tra
+
+-   `test_features_match_the_benchmark_table`: đặc trưng do công cụ tạo khớp với `features.csv` cho các cặp
+    kiểm tra; kiểm thủ công trên toàn bộ 42 mạch × 4 backend × 22 đặc trưng (3 696 giá trị) không có sai lệch.
+-   Đầu vào sai (rỗng, không phải QASM, > 5 qubit, < 2 qubit, đo giữa mạch) bị từ chối bằng thông báo tiếng Việt.
+-   Đã chạy thử trên server Streamlit thật bằng trình duyệt: chạy lại nhiều lần, đầu vào sai, tùy chọn đối chiếu Aer.
+-   Ghi chú kỹ thuật: với Qiskit 2.6.1 trên Python 3.13, tạo circuit trong các luồng ngắn của Streamlit gây segfault, nên
+    mọi thao tác Qiskit của ứng dụng chạy trong một luồng cố định (`run_in_worker`). `streamlit.testing.AppTest` bị
+    crash vì cùng lý do nên không dùng để kiểm thử.
+
+### 16.4. Giới hạn
+
+Cùng giới hạn của mục 4.8: nhãn là mô phỏng, thiết bị tổng hợp không có relaxation/drift/crosstalk, chỉ 42 mạch
+3–5 qubit, chưa kiểm chứng trên phần cứng. Công cụ chỉ ghi nhận mạch tối đa 5 qubit (giới hạn của 4 thiết bị).

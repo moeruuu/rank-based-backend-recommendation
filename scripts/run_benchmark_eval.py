@@ -28,6 +28,7 @@ from src.benchmark.features import (BASELINE_FEATURES, CIRCUIT_FEATURES, DEVICE_
                                     build_feature_table)
 from src.benchmark.ranker import (ListwiseSoftmaxRanker, PairwiseLogisticRanker,
                                   fit_out_of_fold, predictions_frame)
+from src.models.model_c import RandomForestRanker
 from src.benchmark.sequence import (AttentionPoolRanker, align_sequences, build_sequences,
                                     fit_sequences_out_of_fold)
 from src.benchmark import torch_sequence
@@ -61,6 +62,7 @@ FUSION_ALPHAS = (0.0, 0.25, 0.5, 0.75, 1.0)
 LEARNED_MODELS = {
     "pairwise_logistic": ("mean_fidelity", "pairwise"),
     "listwise_softmax": ("ground_truth_relevance", "listwise"),
+    "random_forest": ("mean_fidelity", "forest"),
 }
 
 
@@ -202,6 +204,8 @@ def main(argv=None):
     table["family"] = table["circuit_id"].map(family_of)
 
     def factory(kind: str):
+        if kind == "forest":
+            return lambda: RandomForestRanker(random_state=0)
         if kind == "pairwise":
             return lambda: PairwiseLogisticRanker(l2=args.l2, epochs=args.epochs)
         return lambda: ListwiseSoftmaxRanker(l2=args.l2, epochs=args.epochs)
