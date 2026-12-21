@@ -621,7 +621,7 @@ Qiskit nếu đã có 3 CSV calibration và `circuit_features.csv`.
 | Thành viên | Phụ trách | Artifact bàn giao chính | Trạng thái |
 |------------|-----------|-------------------------|------------|
 | Member 1 (mục 3) | Backend calibration và circuit dataset | Calibration CSV, circuit QPY, `circuit_features.csv` | [Điền] |
-| Member 2 (mục 4) | Baseline A/B, Random Forest và predicted ranking | [Điền các file output] | [Điền] |
+| Member 2 (mục 4, 16) | Baseline A/B, Random Forest và predicted ranking; prototype M5 | `data/processed/model_{a,b}_scores.csv`, `src/models/model_c.py`, `data/benchmark/model_c_*.csv`, `app/streamlit_app.py`, `src/recommender/core.py` (chi tiết: `docs/technical-docs-m2-m5.md`) | Hoàn thành (PR #7) |
 | Member 3 (mục 5) | Noise simulation, ground truth và ranking evaluation | [Điền các file output] | [Điền] |
  
 ### 14.1. Luồng tích hợp
