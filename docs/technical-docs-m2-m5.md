@@ -5,14 +5,15 @@
 
 | Hạng mục | Trạng thái |
 |---|---|
-| M2 – Baseline A (xác suất thành công của cổng) | Hoàn thành (11/2026) |
+| M2 – Baseline A (xác suất thành công của cổng và phép đọc) | Hoàn thành (11/2026); bổ sung sai số đọc 22/12/2026 |
 | M2 – Baseline B (chất lượng theo lớp, kiểu EPLG) | Hoàn thành (11/2026) |
 | M2 – Model C (Random Forest) | Hoàn thành, merge qua PR #7 (12/2026) |
 | M5 – Prototype công cụ khuyến nghị (Streamlit) | Hoàn thành, merge qua PR #7 (12/2026) |
 
 > Tài liệu này mô tả chi tiết phần M2 và M5. Bản tóm tắt nằm ở mục 4 và mục 16 của
 > [`TECHNICAL_DOCS_VI.md`](TECHNICAL_DOCS_VI.md). Mọi số liệu so sánh mô hình (mục 6)
-> lấy từ `data/benchmark/eval_results.csv` và `data/benchmark/model_c_*.csv`.
+> lấy từ `data/benchmark/eval_results.csv`, `data/benchmark/model_c_*.csv` và
+> `data/benchmark/model_a_readout*.csv`.
 
 ---
 
@@ -68,8 +69,10 @@ cổng, 20 bản ghi calibration qubit.
 
 Baseline độc lập ban đầu chạy trên 10 mạch: `GHZ_3`, `GHZ_5`, `QFT_3`, `QFT_5` và 6 mạch
 Random (`RANDOM_{3,5}_{42,100,202}`). Sau đó thư mục `data/circuits/` được thành viên khác
-mở rộng; các file điểm trong `data/processed/` hiện vẫn là kết quả trên 10 mạch ban đầu.
-Phép so sánh chính thức giữa các mô hình dùng benchmark chung (mục 6).
+mở rộng (51 mạch, thêm Bernstein–Vazirani và QAOA). Ngày 22/12/2026 điểm Baseline A/B trong
+`data/processed/` được tính lại trên toàn bộ `data/transpiled/` (70 mạch × 4 backend = 280 dòng,
+gồm cả 10 mạch cũ). Phép so sánh chính thức giữa các mô hình dùng benchmark chung (mục 6) và
+ground truth M3 (`data/results/ground_truth.csv`, 60 mạch).
 
 ### 3.3. Transpile theo từng backend
 
@@ -88,33 +91,53 @@ RZ, X).
 
 ## 4. M2 – Baseline A và Baseline B
 
-### 4.1. Baseline A – Xác suất thành công theo sai số cổng
+### 4.1. Baseline A – Xác suất thành công của cổng và phép đọc
 
-**Mã nguồn:** `src/models/model_a.py` (hàm lõi `gate_success` trong `src/benchmark/physics.py`)
+**Mã nguồn:** `src/models/model_a.py` (hàm lõi `gate_success`, `readout_success`,
+`gate_readout_success` trong `src/benchmark/physics.py`)
 
-**Công thức.** Với mạch đã transpile \(C\) gồm \(N\) cổng:
+**Công thức.** Với mạch đã transpile \(C\) gồm \(N\) cổng và tập qubit được đo \(M\):
 
 $$
-P_A(C) = \prod_{i=1}^{N}(1-e_i)
+P_A(C) = \underbrace{\prod_{i=1}^{N}(1-e_i)}_{\text{cổng}} \times
+\underbrace{\prod_{q \in M}(1-r_q)}_{\text{phép đọc}}
 $$
 
-trong đó \(e_i\) là sai số calibration của cổng thứ \(i\). Sai số càng nhỏ thì \(P_A\) càng lớn.
+trong đó \(e_i\) là sai số calibration của cổng thứ \(i\) và \(r_q\) là sai số đọc của qubit
+vật lý \(q\) (cột `readout_error` trong `qubit_calibration.csv`). Sai số càng nhỏ thì \(P_A\) càng lớn.
 
 **Ghép calibration.** Mỗi cổng được ghép theo bộ ba (tên backend, tên cổng, bộ chỉ số qubit
-vật lý). Bỏ qua `barrier`, `measure`, `delay`. Do mạch không có phép đo, Baseline A chỉ tính
-sai số cổng, không tính sai số đọc.
+vật lý); mỗi qubit được đo ghép theo (tên backend, chỉ số qubit). Bỏ qua `barrier`, `measure`,
+`delay` ở phần cổng.
+
+**Qubit được đo.** Mô phỏng tạo nhãn gọi `measure_all()` trước khi transpile, nên các qubit được
+đo là qubit vật lý giữ qubit logic sau transpile. `measured_qubits()` lấy chúng từ
+`layout.final_index_layout()` của mạch đã transpile; nếu mạch có lệnh `measure` thì dùng đúng các
+qubit đó. Kiểm tra trên benchmark: trùng với qubit mà mô phỏng thật sự đo ở 167/168 cặp mạch × họ
+thiết bị (cặp lệch duy nhất: `RANDOM_4_21` trên `fake_athens`).
+
+**Vì sao phải thêm sai số đọc.** Bản 11/2026 chỉ có phần cổng. Sai số đọc của các fake backend
+(khoảng 2–5% mỗi qubit) lớn hơn nhiều sai số cổng 1 qubit, và nhãn mô phỏng có nhiễu đọc, nên bản
+cũ xếp sai khi một backend có cổng tốt nhưng đọc kém. Ví dụ `GHZ_3`: chỉ tính cổng thì `fake_lima`
+đứng đầu (0,9856 so với 0,9806 của `fake_athens`), nhưng `fake_lima` đọc kém hơn (0,9386 so với
+0,9545), nên khi tính cả phép đọc `fake_athens` đứng đầu (0,9361 so với 0,9250).
 
 **Ổn định số.** Tính theo log rồi lấy mũ để tránh underflow:
 
 $$
-\log P_A(C) = \sum_{i=1}^{N}\log(1-e_i)
+\log P_A(C) = \sum_{i=1}^{N}\log(1-e_i) + \sum_{q \in M}\log(1-r_q)
 $$
+
+Chạy `python -m src.models.model_a --gate-only` để xếp hạng theo bản cũ (chỉ cổng).
 
 **Kiểm tra đầu vào** (`src/models/check_model_a_inputs.py`): 112 bản ghi calibration,
 1.498 cổng được kiểm tra, 0 cổng thiếu calibration. Sai số ngoài khoảng [0, 1) bị báo lỗi.
 
-**Đầu ra:** `data/processed/model_a_scores.csv` (40 dòng) với các cột `circuit_id`,
-`backend_name`, `gate_count`, `log_success_probability`, `success_probability`, `rank`.
+**Đầu ra:** `data/processed/model_a_scores.csv` (280 dòng) với các cột `circuit_id`,
+`backend_name`, `gate_count`, `log_success_probability` và `success_probability` (phần cổng),
+`measured_qubits`, `log_readout_success`, `readout_success` (phần đọc),
+`log_total_success_probability`, `total_success_probability` (tích hai phần), `rank_gate_only`
+(hạng theo bản cũ) và `rank` (hạng theo cổng + đọc).
 
 ### 4.2. Baseline B – Chất lượng theo lớp (kiểu EPLG)
 
@@ -151,7 +174,7 @@ tưởng EPLG, không phải EPLG chính thức của IBM.
 tạo). Trên 40 mạch đã transpile: 898 lớp; 716 cổng RZ, 478 CX, 296 SX, 8 X; 464 lớp có
 nhiều cổng; 442 lớp có ít nhất một cổng 2 qubit.
 
-### 4.3. So sánh Baseline A và B (trên 10 mạch ban đầu)
+### 4.3. So sánh Baseline A (bản cũ, chỉ cổng) và B trên 10 mạch ban đầu (11/2026)
 
 | Chỉ số | Kết quả |
 |---|---:|
@@ -207,7 +230,8 @@ Spearman trung bình (Model C: trung bình 5 seed):
 
 | Mô hình | Test A | Test A4 | Test B |
 |---|---:|---:|---:|
-| Baseline A (gate success) | 0,800 | 0,796 | 0,245 |
+| Baseline A cũ (chỉ cổng) | 0,800 | 0,796 | 0,245 |
+| **Baseline A (cổng + đọc)** | **0,919** | **0,864** | **0,593** |
 | Baseline B (layer quality) | 0,790 | 0,791 | 0,198 |
 | Baseline calibration | 0,859 | 0,646 | 0,287 |
 | Ranker pairwise (Thuận) | 0,894 | 0,802 | 0,395 |
@@ -215,16 +239,39 @@ Spearman trung bình (Model C: trung bình 5 seed):
 | **Model C (Random Forest)** | **0,888** | **0,808** | **0,593** |
 | Model C bỏ đặc trưng vật lý | 0,886 | 0,803 | 0,509 |
 
-Top-1 (tie-tolerant): Test A – Model C 0,505, Baseline A 0,619; Test B – Model C 0,562,
-Baseline A 0,333.
+Top-1 (tie-tolerant): Test A – Model C 0,505, Baseline A cũ 0,619, Baseline A (cổng + đọc) 0,762;
+Test B – Model C 0,562, Baseline A cũ 0,333, Baseline A (cổng + đọc) 0,524.
 
-**Kiểm định cặp (paired bootstrap):**
+### 6.1. Ảnh hưởng của sai số đọc (`scripts/run_readout_ablation.py`)
 
-- Test B: Model C hơn Baseline A +0,347 [0,154; 0,544], hơn pairwise +0,198 [0,044; 0,352],
+Baseline A (cổng + đọc) so với Baseline A cũ, kiểm định cặp theo mạch (`model_a_readout_paired.csv`):
+
+| Test | Spearman cũ → mới | Chênh [KTC 95%] | nDCG@2 cũ → mới |
+|---|---|---|---|
+| A (28 ứng viên) | 0,800 → 0,919 | +0,119 [0,083; 0,159] | 0,879 → 0,950 |
+| A4 (4 ứng viên) | 0,796 → 0,864 | +0,068 [−0,010; 0,145] | 0,940 → 0,974 |
+| B (4 fake backend) | 0,245 → 0,593 | +0,347 [0,171; 0,535] | 0,794 → 0,890 |
+
+Kiểm chứng độc lập trên ground truth M3 (60 mạch, nhiễu `from_backend` của 4 fake backend,
+`data/results/model_a_readout_m3.csv`): Spearman 0,107 → 0,513 (+0,406 [0,213; 0,594]); theo họ
+mạch: BV −0,600 → 0,872, GHZ 0,067 → 0,933, QAOA 0,234 → 0,933, Random 0,138 → 0,439, QFT
+0,133 → 0,000 (QFT gần như không phân biệt được giữa các backend).
+
+So với Model C (cùng các mạch, Model C trung bình 5 seed):
+
+| Test | Spearman: A mới / Model C | Chênh [KTC 95%] | Top-1 tie-tolerant: A mới / Model C |
+|---|---|---|---|
+| A | 0,919 / 0,888 | +0,031 [−0,005; 0,061] | 0,762 / 0,505 (+0,257 [0,119; 0,395]) |
+| A4 | 0,864 / 0,808 | +0,056 [−0,014; 0,129] | 0,810 / 0,771 |
+| B | 0,593 / 0,593 | 0,000 [−0,125; 0,124] | 0,524 / 0,562 |
+
+### 6.2. Kiểm định cặp của Model C (paired bootstrap)
+
+- Test B: Model C hơn Baseline A cũ +0,347 [0,154; 0,544], hơn pairwise +0,198 [0,044; 0,352],
   hơn listwise +0,219 [0,061; 0,380]. Khoảng tin cậy không chứa 0.
-- Test A: Model C hơn Baseline A +0,088 [0,046; 0,141], nhưng không khác có ý nghĩa so với
+- Test A: Model C hơn Baseline A cũ +0,088 [0,046; 0,141], nhưng không khác có ý nghĩa so với
   pairwise/listwise (−0,006) và baseline calibration (+0,029).
-- Top-1 trên Test A: Model C kém Baseline A −0,114 [−0,262; 0,033], không có ý nghĩa thống kê.
+- Top-1 trên Test A: Model C kém Baseline A cũ −0,114 [−0,262; 0,033], không có ý nghĩa thống kê.
 
 **Phân tích thêm** (`data/benchmark/model_c_*.csv`):
 
@@ -233,8 +280,16 @@ Baseline A 0,333.
 - Đặc trưng quan trọng nhất: độ sâu (0,259), số cổng 1 qubit (0,148), sai số lớp trung bình
   (0,130), số cổng 2 qubit (0,105).
 
-**Nhận xét.** Lợi thế rõ của Model C nằm ở Test B (thiết bị chưa thấy). Ở Test A, Model C
-ngang các ranker học khác. Lý do chọn Random Forest: dữ liệu nhỏ, dạng bảng; các mô hình chuỗi
+**Nhận xét.**
+
+- Thiếu sai số đọc là lý do chính khiến Baseline A cũ yếu. Khi thêm vào, Baseline A không cần
+  huấn luyện mà ngang Model C ở Test B và hơn Model C về top-1 ở Test A.
+- Vì vậy lợi thế của Model C ở Test B chỉ đúng khi so với Baseline A cũ và các ranker học khác
+  (pairwise, listwise); không nên tuyên bố Model C vượt mô hình vật lý.
+- Ở Test A, Model C ngang các ranker học khác.
+- Feature `log_success_probability` mà Model C dùng vẫn là bản chỉ có cổng, để kết quả đã báo cáo
+  không đổi. Thêm `log_success_with_readout` vào feature của Model C là hướng thử tiếp theo.
+ Lý do chọn Random Forest: dữ liệu nhỏ, dạng bảng; các mô hình chuỗi
 LSTM/Transformer của nhóm cho kết quả thấp hơn trên Test A (−0,134 và 0,549).
 
 ---
@@ -261,7 +316,7 @@ LSTM/Transformer của nhóm cho kết quả thấp hơn trên Test A (−0,134 
 Kết hợp bốn tín hiệu:
 
 1. Phiếu bầu của cây: tỷ lệ cây chọn cùng backend hạng 1.
-2. Đồng thuận với Baseline A về backend hạng 1.
+2. Đồng thuận với Baseline A (cổng + đọc, từ 22/12/2026) về backend hạng 1.
 3. Khoảng cách fidelity dự đoán giữa hạng 1 và hạng 2.
 4. Cảnh báo: số qubit, độ sâu hoặc số cổng 2 qubit vượt vùng dữ liệu huấn luyện (dự đoán
    là ngoại suy), hoặc hai backend đầu chênh dưới 1% (gần như hòa).
@@ -283,10 +338,16 @@ Hiệu chỉnh out-of-fold trên 42 mạch × 3 seed (`scripts/calibrate_confide
 
 Ứng dụng hiển thị tỷ lệ này cạnh mức tin cậy để người dùng biết độ tin cậy thực tế.
 
+Khi chuyển tín hiệu đồng thuận sang Baseline A có sai số đọc, bảng trên không đổi (trong benchmark
+không có cảnh báo, và chưa ca nào đủ điều kiện mức Cao), nhưng tín hiệu này trở nên có ý nghĩa: khi
+Model C và Baseline A đồng thuận, top-1 đúng 49% so với 35% khi không đồng thuận. Với Baseline A cũ
+thì ngược lại (28% và 61%), tức tín hiệu cũ làm sai lệch mức tin cậy. Bây giờ một mạch mới có thể
+đạt mức "Cao" trong app (ví dụ GHZ 4 qubit), nhưng mức này chưa có số liệu hiệu chỉnh lịch sử.
+
 ### 7.3. Kiểm chứng
 
 - Đặc trưng do công cụ tạo khớp với bảng benchmark: 3.696 giá trị (42 mạch × 4 thiết bị ×
-  22 đặc trưng), 0 sai lệch.
+  22 đặc trưng), 0 sai lệch; test cũng kiểm tra hai cột sai số đọc.
 - Lỗi đã sửa: Qiskit 2.6 trên Python 3.13 bị crash khi tạo mạch trong luồng ngắn của
   Streamlit, nên mọi thao tác Qiskit chạy qua một luồng worker cố định (`run_in_worker`).
   Bộ đọc OpenQASM 2 không nhận `sx`, `cp`, `cu`, `rzz`, nên đã bật
@@ -299,11 +360,12 @@ Hiệu chỉnh out-of-fold trên 42 mạch × 3 seed (`scripts/calibrate_confide
 
 ```text
 src/
+├── benchmark/physics.py                    # gate_success, readout_success, gate_readout_success, layer_quality
 ├── transpilation/transpile_circuits.py     # transpile theo backend
 ├── models/
 │   ├── check_model_a_inputs.py             # kiểm tra calibration cho Baseline A
 │   ├── check_all_circuit_layers.py         # trích xuất lớp cho Baseline B
-│   ├── model_a.py                          # Baseline A
+│   ├── model_a.py                          # Baseline A (cổng + đọc)
 │   ├── model_b.py                          # Baseline B
 │   └── model_c.py                          # Model C (Random Forest)
 └── recommender/core.py                     # lõi của M5
@@ -312,11 +374,15 @@ app/streamlit_app.py                        # giao diện M5
 
 scripts/
 ├── run_model_c.py                          # đánh giá Model C nhiều seed
+├── run_readout_ablation.py                 # Baseline A có/không sai số đọc, so với Model C
 └── calibrate_confidence.py                 # hiệu chỉnh mức tin cậy
 
 data/
 ├── processed/                              # điểm Baseline A/B, đặc trưng lớp
+├── results/model_a_readout_m3.csv          # sai số đọc trên ground truth M3
 └── benchmark/
+    ├── model_a_readout.csv                 # Baseline A có/không sai số đọc theo test
+    ├── model_a_readout_paired.csv          # kiểm định cặp (với bản cũ và với Model C)
     ├── model_c_results.csv                 # kết quả theo test
     ├── model_c_paired.csv                  # kiểm định cặp
     ├── model_c_importance.csv              # độ quan trọng đặc trưng
@@ -324,7 +390,7 @@ data/
     ├── model_c_sensitivity.csv             # độ nhạy siêu tham số
     └── recommender_confidence*.csv         # hiệu chỉnh mức tin cậy
 
-tests/test_model_c.py, tests/test_recommender.py
+tests/test_model_c.py, tests/test_recommender.py, tests/test_readout.py
 ```
 
 ---
@@ -336,18 +402,19 @@ tests/test_model_c.py, tests/test_recommender.py
 2. Benchmark chỉ có 42 mạch (36 Random, 3 GHZ, 3 QFT); các mạch QFT gần như không phân biệt
    được giữa các backend.
 3. Test B chỉ có 4 thiết bị ứng viên nên khoảng tin cậy rộng.
-4. Baseline A không tính sai số đọc; cả hai baseline giả định lỗi độc lập, bỏ qua crosstalk,
-   lỗi tương quan và decoherence lúc qubit chờ.
+4. Cả hai baseline giả định lỗi độc lập, bỏ qua crosstalk, lỗi tương quan và decoherence lúc
+   qubit chờ. Baseline B chưa có sai số đọc; Baseline A đã có từ 22/12/2026.
 5. Baseline B là chỉ số tự xây dựng theo ý tưởng EPLG, không phải EPLG chính thức của IBM.
-6. Model C chỉ thắng rõ ở Test B; ở Test A ngang các ranker học, top-1 không hơn Baseline A.
-7. M5 chỉ xếp hạng 4 fake backend 5 qubit và chưa có trường hợp tin cậy mức "Cao".
+6. Model C chỉ hơn rõ Baseline A **cũ** và các ranker học khác ở Test B; Baseline A có sai số
+   đọc thì ngang Model C ở Test B và hơn Model C về top-1 ở Test A.
+7. M5 chỉ xếp hạng 4 fake backend 5 qubit; mức tin cậy "Cao" chưa có số liệu hiệu chỉnh lịch sử.
 
 ## 10. Tái tạo kết quả
 
 Chạy từ thư mục gốc của repo, sau khi kích hoạt môi trường:
 
 ```bash
-# Baseline A/B (10 mạch ban đầu)
+# Baseline A/B (mọi mạch trong data/transpiled)
 python -m src.models.check_model_a_inputs
 python -m src.models.check_all_circuit_layers
 python -m src.models.model_a
@@ -357,11 +424,13 @@ python -m src.models.model_b
 python -m scripts.run_benchmark_eval
 python -m scripts.run_model_c
 python -m scripts.calibrate_confidence
+python -m scripts.run_readout_ablation      # sai số đọc: benchmark, Model C, ground truth M3
 
 # Kiểm thử và ứng dụng
-python -m unittest tests.test_model_c tests.test_recommender
+python -m unittest tests.test_model_c tests.test_recommender tests.test_readout tests.test_physics
 streamlit run app/streamlit_app.py
 ```
 
 Nếu thiếu `data/benchmark/transpiled/*.qpy` (bị gitignore), chạy
-`python -m scripts.build_benchmark` một lần trước.
+`python -m scripts.build_benchmark` một lần trước. Cột sai số đọc trong `features.csv` được tạo bởi
+`src.benchmark.features.write_feature_table` (cần thư mục `transpiled/` đó).

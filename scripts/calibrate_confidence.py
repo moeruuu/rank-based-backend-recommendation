@@ -1,7 +1,8 @@
 """Historical reliability of the recommender's confidence levels.
 
 Each circuit is ranked among the four real backends by a forest trained WITHOUT its fold
-(all 28 devices, the other circuit folds). Tree vote, agreement with Model A and margin give
+(all 28 devices, the other circuit folds). Tree vote, agreement with Model A (gates + readout)
+and margin give
 the same level as ``Recommender.level`` (no out-of-range warnings can trigger inside the
 benchmark). Writes ``data/benchmark/recommender_confidence.csv``: top-1 hit rate per level.
 Thresholds are set in advance, not fitted to this table.
@@ -40,7 +41,7 @@ def main(root="data/benchmark", seeds=3):
                 best = int(np.argmin(y))
                 vote = float((votes.argmin(axis=1) == best).mean())
                 fid = np.sort(from_target(y))[::-1]
-                agree = bool(np.argmax(g.log_success_probability.to_numpy()) == best)
+                agree = bool(np.argmax(g.log_success_with_readout.to_numpy()) == best)
                 level = Recommender.level(vote, agree, float(fid[0] - fid[1]), [])
                 m = circuit_metrics(ground_truth, g, -y).iloc[0]
                 rows.append({"seed": seed, "circuit_id": cid, "level": level, "vote": vote,

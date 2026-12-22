@@ -37,6 +37,7 @@ from src.ranking.evaluate import SCORE_METRICS, evaluate_predictions
 BASELINES = {
     "baseline_calibration": lambda table: table["calibration_baseline_score"].to_numpy(dtype=float),
     "model_a_gate_success": lambda table: table["log_success_probability"].to_numpy(dtype=float),
+    "model_a_gate_readout": lambda table: table["log_success_with_readout"].to_numpy(dtype=float),
     "model_b_layer_quality": lambda table: -table["mean_layer_error"].to_numpy(dtype=float),
 }
 

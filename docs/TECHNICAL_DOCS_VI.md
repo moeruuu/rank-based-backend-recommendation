@@ -246,16 +246,23 @@ circuit, chỉ từ calibration và đặc trưng circuit.
 | `data/benchmark/ground_truth.csv` | `mean_fidelity` làm nhãn huấn luyện của Model C | Chỉ dùng ở các fold huấn luyện, không bao giờ ở fold kiểm thử |
 | `data/benchmark/splits.json` | 5 fold nhóm theo mạch; 4 thiết bị thật là tập Test B | Đã dùng |
 
-### 4.3. Baseline A -- Gate error (xác suất thành công của cổng)
+### 4.3. Baseline A -- Xác suất thành công của cổng và phép đọc
 
--   **File triển khai:** `src/models/model_a.py`; công thức ở `src/benchmark/physics.py::gate_success`.
--   **Ý tưởng:** circuit đã biên dịch thành công khi mọi cổng thành công, các cổng độc lập.
--   **Công thức:** `log P = Σ log(1 − ε_gate)` trên mọi cổng của circuit sau biên dịch, bỏ
-    `barrier`, `measure`, `delay`; `ε_gate` lấy theo từng gate và từng cặp qubit vật lý.
--   **Các feature sử dụng:** gate error theo cổng và qubit. **Không có sai số đọc.** Số hạng
-    đọc chỉ có trong `calibration_baseline_score`
-    (`(1−p1)^n1 · (1−p2)^n2 · (1−p_readout)^n` với p trung bình theo thiết bị), cột nằm trong bảng feature
-    và là mô hình `baseline_calibration` ở các bảng kết quả.
+-   **File triển khai:** `src/models/model_a.py`; công thức ở `src/benchmark/physics.py`
+    (`gate_success`, `readout_success`, `gate_readout_success`).
+-   **Ý tưởng:** circuit chạy đúng khi mọi cổng thành công **và** mọi qubit được đọc đúng; các lỗi độc lập.
+-   **Công thức (từ 22/12/2026):**
+    `log P_A = Σ_cổng log(1 − ε_gate) + Σ_qubit được đo log(1 − ε_readout)`, bỏ `barrier`, `measure`,
+    `delay` ở phần cổng; `ε_gate` lấy theo từng gate và từng cặp qubit vật lý, `ε_readout` theo từng
+    qubit vật lý (`qubit_calibration.csv`, hoặc `readout_error` của thiết bị trong benchmark).
+-   **Qubit được đo:** các qubit vật lý giữ qubit logic sau biên dịch
+    (`layout.final_index_layout`), đúng nơi mô phỏng nhãn đặt `measure_all` (trùng ở 167/168 cặp
+    mạch × họ thiết bị của benchmark; cặp còn lại là `RANDOM_4_21` trên `fake_athens`).
+-   **Bản cũ (11/2026) chỉ có phần cổng**, không có sai số đọc, nên xếp sai khi một thiết bị có cổng tốt
+    nhưng đọc kém. Bản cũ vẫn được giữ để so sánh: cột `log_success_probability` (feature của các mô hình
+    học, không đổi) và mô hình `model_a_gate_success` trong các bảng kết quả; bản mới là cột
+    `log_success_with_readout` và mô hình `model_a_gate_readout`. Số hạng đọc trung bình theo thiết bị
+    cũng có trong `calibration_baseline_score` (`(1−p1)^n1 · (1−p2)^n2 · (1−p_readout)^n`).
 -   **Cách chuyển score thành ranking:** xếp giảm dần theo score; hòa thì theo tên backend
     (`rank_within_group`, xác định).
 
@@ -299,13 +306,26 @@ circuit, chỉ từ calibration và đặc trưng circuit.
 | Mô hình | Test A (28 ứng viên) | Test A4 (4 ứng viên) | Test B (thiết bị thật chưa thấy) |
 |---------|----------------------|----------------------|----------------------------------|
 | Baseline calibration | 0,859 | 0,646 | 0,287 |
-| Baseline A (gate) | 0,800 | 0,796 | 0,245 |
+| Baseline A cũ (chỉ cổng) | 0,800 | 0,796 | 0,245 |
+| **Baseline A (cổng + đọc)** | **0,919** | **0,864** | **0,593** |
 | Baseline B (layer) | 0,790 | 0,791 | 0,198 |
 | Pairwise logistic | 0,894 | 0,802 | 0,395 |
 | Listwise softmax | 0,893 | 0,794 | 0,374 |
 | **Model C (RF)** | 0,888 ± 0,003 | 0,808 ± 0,016 | **0,593 ± 0,025** |
 
-Top-1 tie-tolerant của Model C: 0,505 (A), 0,771 (A4), 0,562 (B); Baseline A: 0,619, 0,714, 0,333.
+Top-1 tie-tolerant của Model C: 0,505 (A), 0,771 (A4), 0,562 (B); Baseline A cũ: 0,619, 0,714, 0,333;
+Baseline A (cổng + đọc): 0,762, 0,810, 0,524.
+
+**Thêm sai số đọc vào Baseline A** (`scripts/run_readout_ablation.py`, `model_a_readout*.csv`):
+
+-   So với Baseline A cũ, Spearman tăng +0,119 [0,083; 0,159] ở Test A và +0,347 [0,171; 0,535] ở Test B.
+    Ở Test A4 tăng +0,068 nhưng khoảng tin cậy chứa 0 [−0,010; 0,145].
+-   So với Model C, Baseline A mới **ngang hoặc hơn**: Test A +0,031 [−0,005; 0,061] (Spearman),
+    top-1 tie-tolerant +0,257 [0,119; 0,395], nDCG@2 +0,046 [0,020; 0,078]; Test B bằng nhau
+    (0,593 và 0,593, chênh 0,000 [−0,125; 0,124]).
+-   Kiểm chứng độc lập trên ground truth M3 (`data/results/ground_truth.csv`, 60 mạch gồm BV và QAOA,
+    nhiễu `from_backend` của 4 fake backend): Spearman 0,107 → 0,513 (+0,406 [0,213; 0,594]), nDCG@2
+    0,701 → 0,841; tăng ở BV, GHZ, QAOA và Random, không tăng ở QFT (`data/results/model_a_readout_m3.csv`).
 
 **Kiểm định ghép cặp (bootstrap theo mạch, khoảng tin cậy 95%, `model_c_paired.csv`):**
 
@@ -319,8 +339,10 @@ Top-1 tie-tolerant của Model C: 0,505 (A), 0,771 (A4), 0,562 (B); Baseline A: 
 
 **Nhận xét:**
 
-1.  Lợi thế rõ nhất của Model C là Test B: học từ nhiều thiết bị tổng hợp giúp xếp hạng thiết bị
-    thật chưa thấy tốt hơn nhiều so với các công thức vật lý. Nhưng 0,593 vẫn thấp hơn Test A (0,888).
+1.  Model C hơn rõ Baseline A **cũ** ở Test B, nhưng khoảng cách đó chủ yếu do Baseline A cũ thiếu sai số
+    đọc: Baseline A (cổng + đọc) đạt đúng 0,593 ở Test B mà không cần huấn luyện. Vì vậy không nên
+    tuyên bố Model C vượt mô hình vật lý; lợi thế còn lại của Model C so với các ranker học khác (pairwise,
+    listwise) ở Test B vẫn giữ nguyên.
 2.  Trên mạch chưa thấy với thiết bị đã thấy (Test A), Model C ngang các ranker học của mục 15; không nên tuyên bố vượt.
 3.  Kết quả không nhạy với siêu tham số: đổi `min_samples_leaf`, `max_features`, `n_estimators` cho
     Spearman 0,857–0,890 (A) và 0,532–0,611 (B) (`model_c_sensitivity.csv`).
@@ -338,6 +360,10 @@ Top-1 tie-tolerant của Model C: 0,505 (A), 0,771 (A4), 0,562 (B); Baseline A: 
 | `data/benchmark/model_c_paired.csv` | Bootstrap ghép cặp của Model C với các mô hình khác | Hoàn thành |
 | `data/benchmark/model_c_{importance,learning,sensitivity}.csv` | Phân tích bổ sung | Hoàn thành |
 | `tests/test_model_c.py` | Kiểm thử Model C | Hoàn thành |
+| `src/benchmark/physics.py` (`readout_success`, `gate_readout_success`) | Baseline A có sai số đọc | Hoàn thành (22/12) |
+| `scripts/run_readout_ablation.py` | So Baseline A cũ và mới trên Test A/A4/B, với Model C và trên ground truth M3 | Hoàn thành (22/12) |
+| `data/benchmark/model_a_readout.csv`, `model_a_readout_paired.csv`, `data/results/model_a_readout_m3.csv` | Kết quả so sánh | Hoàn thành (22/12) |
+| `tests/test_readout.py` | Kiểm thử công thức sai số đọc | Hoàn thành (22/12) |
 
 ### 4.8. Giới hạn và hướng cải thiện
 
@@ -347,7 +373,10 @@ Top-1 tie-tolerant của Model C: 0,505 (A), 0,771 (A4), 0,562 (B); Baseline A: 
 -   Chỉ 42 mạch (36 Random, 3 GHZ, 3 QFT), 3–5 qubit; QFT không phân biệt được thiết bị.
     Khoảng tin cậy của top-1 rộng (SE ≈ 0,075).
 -   Chưa kiểm chứng trên phần cứng thật.
--   Baseline A hiện chỉ gồm gate error; hướng cải thiện: thêm số hạng sai số đọc vào Baseline A để so công bằng với baseline calibration.
+-   Baseline A đã có sai số đọc (22/12/2026) nhưng vẫn giả định lỗi độc lập; chưa có crosstalk, lỗi tương
+    quan, decoherence khi qubit chờ. Feature `log_success_probability` của các mô hình học vẫn là bản chỉ có
+    cổng (để không làm đổi kết quả đã báo cáo); thêm `log_success_with_readout` vào feature của Model C là
+    hướng thử tiếp theo.
 
 ## 5. Phần công việc Member 3 -- Noise Simulation, Ground Truth và Ranking Evaluation
  
@@ -891,7 +920,7 @@ Chạy: `streamlit run app/streamlit_app.py`. Mô hình được huấn luyện 
 ### 16.2. Mức tin cậy
 
 Gồm bốn tín hiệu quan sát được, không phải xác suất đã hiệu chỉnh: tỷ lệ cây chọn cùng backend hạng 1
-(phiếu bầu), Model A có chọn cùng backend không, độ chênh fidelity dự đoán giữa hạng 1 và hạng 2, và cảnh
+(phiếu bầu), Model A (cổng + đọc) có chọn cùng backend không, độ chênh fidelity dự đoán giữa hạng 1 và hạng 2, và cảnh
 báo ngoài vùng huấn luyện (số qubit, depth, cổng 2 qubit). Ngưỡng đặt trước (Cao: phiếu ≥ 0,7, đồng thuận,
 chênh ≥ 0,03, không cảnh báo). Bảng độ tin cậy lịch sử dùng dự đoán ngoài fold (huấn luyện không có mạch
 đó) của 42 mạch × 3 seed, xếp trong 4 backend thật:

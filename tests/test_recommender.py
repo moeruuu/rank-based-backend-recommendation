@@ -46,13 +46,13 @@ class RecommendTests(unittest.TestCase):
     def test_features_match_the_benchmark_table(self):
         """The recommender must build the same row as ``build_feature_table`` for a benchmark pair."""
         from src.benchmark.circuits import build_circuit, load_catalog
-        from src.benchmark.features import FEATURE_COLUMNS
+        from src.benchmark.features import FEATURE_COLUMNS, READOUT_COLUMNS
         table = pd.read_csv(ROOT / "features.csv")
         for spec in [s for s in load_catalog() if s.circuit_id in ("GHZ_4", "QFT_3", "RANDOM_5_42")]:
             frame = self.rec.feature_frame(build_circuit(spec))
             for _, row in frame.iterrows():
                 ref = table[(table.circuit_id == spec.circuit_id) & (table.backend_name == row.backend)].iloc[0]
-                for column in FEATURE_COLUMNS:
+                for column in FEATURE_COLUMNS + READOUT_COLUMNS:
                     self.assertAlmostEqual(float(row[column]), float(ref[column]), places=9,
                                            msg=f"{spec.circuit_id} {row.backend} {column}")
 

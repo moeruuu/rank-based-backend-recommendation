@@ -8,7 +8,7 @@ confidence. The forest is trained on every pair of ``data/benchmark/features.csv
 Confidence is built from observable signals, none of which is a calibrated probability:
 
 1. tree vote   - share of the forest's trees whose own top-1 equals the forest's top-1;
-2. agreement   - does Model A (gate success probability) pick the same backend;
+2. agreement   - does Model A (gate and readout success probability) pick the same backend;
 3. margin      - predicted-fidelity gap between #1 and #2;
 4. coverage    - qubit count / depth / two-qubit gates inside the benchmark's range.
 
@@ -27,7 +27,7 @@ import pandas as pd
 from src.benchmark.dataset import real_backend
 from src.benchmark.devices import DeviceSpec, gate_error, load_devices
 from src.benchmark.features import (FEATURE_COLUMNS, calibration_baseline_score, device_features)
-from src.benchmark.physics import gate_success, layer_quality
+from src.benchmark.physics import gate_success, layer_quality, readout_success
 from src.models.model_c import RandomForestRanker, from_target
 
 MAX_QUBITS = 5
@@ -145,6 +145,7 @@ def pair_features(circuit, spec: DeviceSpec) -> dict:
     compiled = transpile(circuit, backend=backend, optimization_level=1, seed_transpiler=42)
     error_of = lambda gate, qubits: gate_error(spec, gate, qubits)  # noqa: E731
     success, layers = gate_success(compiled, error_of), layer_quality(compiled, error_of)
+    readout = readout_success(compiled, lambda qubit: spec.readout_error[int(qubit)])
     composition = compiled.count_ops()
     row = {
         **static,
@@ -159,6 +160,9 @@ def pair_features(circuit, spec: DeviceSpec) -> dict:
         "max_layer_error": float(layers["max_layer_error"]),
         "layer_error_std": float(layers["layer_error_std"]),
         "calibration_baseline_score": calibration_baseline_score(pd.Series(static), spec),
+        "log_readout_success": float(readout["log_readout_success"]),
+        "log_success_with_readout": float(success["log_success_probability"]
+                                          + readout["log_readout_success"]),
     }
     return row
 
@@ -192,7 +196,7 @@ class Recommender:
         tree_vote = float((votes.argmin(axis=1) == best).mean())
         out = pd.DataFrame({
             "backend": frame.backend, "predicted_fidelity": from_target(y),
-            "model_a_score": frame.log_success_probability.map(np.exp),
+            "model_a_score": frame.log_success_with_readout.map(np.exp),
             "uncertainty_y": votes.std(axis=0),
             "top_vote_share": [(votes.argmin(axis=1) == i).mean() for i in range(len(frame))],
             "gate_count": frame.gate_count, "two_qubit_gates": frame.transpiled_two_qubit_gates,
