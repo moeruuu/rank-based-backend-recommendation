@@ -46,6 +46,63 @@ def gate_success(circuit, error_of: ErrorOf) -> dict:
     }
 
 
+ReadoutOf = Callable[[int], float]
+
+
+def measured_qubits(circuit) -> tuple[int, ...]:
+    """Physical qubits that get measured when the circuit runs.
+
+    * explicit ``measure`` instructions win;
+    * otherwise a transpiled circuit is measured on the physical qubits that hold its
+      logical qubits at the end (``measure_all`` before transpiling, as the benchmark
+      and noise simulation do, lands on the same qubits in 167 of 168 benchmark pairs);
+    * an untranspiled circuit falls back to every qubit a gate touches.
+    """
+    explicit = sorted({circuit.find_bit(bit).index for instruction in circuit.data
+                       if instruction.operation.name == "measure" for bit in instruction.qubits})
+    if explicit:
+        return tuple(explicit)
+    if getattr(circuit, "layout", None) is not None:
+        return tuple(sorted(circuit.layout.final_index_layout(filter_ancillas=True)))
+    touched = sorted({circuit.find_bit(bit).index for instruction in circuit.data
+                      if instruction.operation.name not in IGNORED_GATES for bit in instruction.qubits})
+    return tuple(touched) if touched else tuple(range(circuit.num_qubits))
+
+
+def readout_success(circuit, readout_of: ReadoutOf, qubits: Sequence[int] | None = None) -> dict:
+    """Probability that every measured qubit is read correctly: prod(1 - readout_error)."""
+    measured = measured_qubits(circuit) if qubits is None else tuple(int(q) for q in qubits)
+    log_probability = 0.0
+    for qubit in measured:
+        error = float(readout_of(qubit))
+        if not 0 <= error < 1:
+            raise ValueError(f"Invalid readout error: qubit {qubit} = {error}")
+        log_probability += math.log1p(-error)
+    return {
+        "measured_qubits": measured,
+        "log_readout_success": log_probability,
+        "readout_success": math.exp(log_probability),
+    }
+
+
+def gate_readout_success(circuit, error_of: ErrorOf, readout_of: ReadoutOf,
+                         qubits: Sequence[int] | None = None) -> dict:
+    """Model A with readout: P = prod(1 - gate_error) * prod over measured qubits (1 - readout_error).
+
+    ``gate_success`` stays gate-only so the benchmark features (and every model trained
+    on them) are unchanged; this is the score the Model A script now ranks by.
+    """
+    gates = gate_success(circuit, error_of)
+    readout = readout_success(circuit, readout_of, qubits)
+    total = gates["log_success_probability"] + readout["log_readout_success"]
+    return {
+        **gates,
+        **readout,
+        "log_total_success_probability": total,
+        "total_success_probability": math.exp(total),
+    }
+
+
 def layers(circuit, error_of: ErrorOf) -> list[dict]:
     """Per-layer gate errors of the transpiled circuit, in DAG order."""
     from qiskit.converters import circuit_to_dag

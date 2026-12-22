@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from src.benchmark.devices import DeviceSpec, gate_error, load_devices, pair_key
-from src.benchmark.physics import gate_success, layer_quality
+from src.benchmark.physics import gate_success, layer_quality, readout_success
 
 CIRCUIT_FEATURES = (
     "num_qubits",
@@ -60,6 +60,10 @@ FEATURE_COLUMNS = CIRCUIT_FEATURES + DEVICE_FEATURES + PHYSICS_FEATURES + BASELI
 # devices do not simulate relaxation, so they never reach the label. The ablation in
 # docs/benchmark-dataset.md (0.868 -> 0.864, overlapping intervals) confirmed it.
 METADATA_COLUMNS = ("log10_mean_t1", "log10_mean_t2")
+
+# Model A with readout (``gate_readout_success``). Scored as its own baseline, not fed to
+# the learned rankers, so adding it leaves FEATURE_COLUMNS and every trained model as before.
+READOUT_COLUMNS = ("log_readout_success", "log_success_with_readout")
 
 LABEL_COLUMNS = ("mean_fidelity", "tie_group", "ground_truth_relevance", "ground_truth_rank",
                  "label_confident", "fidelity_standard_error")
@@ -131,6 +135,7 @@ def build_feature_table(benchmark_dir: str | Path = "data/benchmark") -> pd.Data
         error_of = _error_of(spec)
         success = gate_success(transpiled, error_of)
         layers = layer_quality(transpiled, error_of)
+        readout = readout_success(transpiled, lambda qubit: spec.readout_error[int(qubit)])
         composition = transpiled.count_ops()
         two_qubit = sum(count for gate, count in composition.items() if gate == "cx")
 
@@ -159,6 +164,9 @@ def build_feature_table(benchmark_dir: str | Path = "data/benchmark") -> pd.Data
             "max_layer_error": float(layers["max_layer_error"]),
             "layer_error_std": float(layers["layer_error_std"]),
             "calibration_baseline_score": calibration_baseline_score(static, spec),
+            "log_readout_success": float(readout["log_readout_success"]),
+            "log_success_with_readout": float(success["log_success_probability"]
+                                              + readout["log_readout_success"]),
             # labels
             "mean_fidelity": float(label.mean_fidelity),
             "tie_group": int(label.tie_group),

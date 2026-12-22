@@ -12,6 +12,7 @@ Project cung cấp calibration và feature extraction cho 4 fake quantum backend
 - Chấm điểm mọi mô hình trên benchmark: `python -m scripts.run_benchmark_eval`
 - Baseline A/B, Model C (Random Forest) và prototype M5: [docs/technical-docs-m2-m5.md](docs/technical-docs-m2-m5.md)
 - Đánh giá Model C nhiều seed: `python -m scripts.run_model_c`
+- Baseline A có/không sai số đọc (readout): `python -m scripts.run_readout_ablation`
 - Chạy công cụ gợi ý backend (M5): `streamlit run app/streamlit_app.py`
 - Protocol và mô tả dataset: [docs/benchmark-protocol.md](docs/benchmark-protocol.md), [docs/benchmark-dataset.md](docs/benchmark-dataset.md)
 
