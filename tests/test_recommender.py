@@ -26,10 +26,31 @@ class ParseTests(unittest.TestCase):
     def test_sample_circuits_round_trip_through_qasm_text(self):
         # the app shows qasm2.dumps(sample) and parses that text back; sx / cp / cu ... must be readable
         from qiskit import qasm2
-        for kind in ("GHZ", "QFT", "Random"):
+        for kind in ("GHZ", "QFT", "Random", "Bernstein-Vazirani", "QAOA"):
             for n in (2, 3, 4, 5):
                 text = qasm2.dumps(sample_circuit(kind, n))
                 self.assertEqual(parse_circuit(text).num_qubits, n, (kind, n))
+        for p in (1, 2, 3):
+            for graph in ("ring", "line"):
+                text = qasm2.dumps(sample_circuit("QAOA", 4, p=p, graph=graph))
+                self.assertEqual(parse_circuit(text).num_qubits, 4, (p, graph))
+
+    def test_bernstein_vazirani_sample_reveals_the_secret(self):
+        from qiskit.quantum_info import Statevector
+        for n, secret in ((3, "10"), (4, "101"), (5, "1011"), (5, "0110")):
+            probabilities = Statevector(sample_circuit("Bernstein-Vazirani", n, secret=secret)).probabilities_dict(
+                qargs=list(range(n - 1)))
+            # Qiskit prints qubit 0 last, so the read-out string is the secret reversed
+            self.assertAlmostEqual(probabilities.get(secret[::-1], 0.0), 1.0, places=9, msg=(n, secret))
+
+    def test_bad_sample_options_rejected(self):
+        for kwargs in ({"secret": "12"}, {"secret": "1"}, {"secret": "10101"}):
+            with self.assertRaises(CircuitError):
+                sample_circuit("Bernstein-Vazirani", 4, **kwargs)
+        with self.assertRaises(CircuitError):
+            sample_circuit("QAOA", 4, p=4)
+        with self.assertRaises(CircuitError):
+            sample_circuit("QAOA", 4, graph="star")
 
     def test_mid_circuit_measure_rejected(self):
         text = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\ncreg c[2];\nh q[0];\nmeasure q[0] -> c[0];\ncx q[0],q[1];\n'
