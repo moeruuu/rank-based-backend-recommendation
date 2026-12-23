@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import streamlit as st  # noqa: E402
 
-from src.recommender.core import (CircuitError, Recommender, parse_circuit, run_in_worker,  # noqa: E402
-                                  sample_circuit)
+from src.recommender.core import (SAMPLE_KINDS, TRAINED_KINDS, CircuitError, Recommender,  # noqa: E402
+                                  default_bv_secret, parse_circuit, run_in_worker, sample_circuit)
 
 st.set_page_config(page_title="Gợi ý backend lượng tử", layout="wide")
 
@@ -22,9 +22,9 @@ def get_recommender() -> Recommender:
     return run_in_worker(Recommender)
 
 
-def sample_qasm(kind: str, n: int) -> str:
+def sample_qasm(kind: str, n: int, options: tuple = ()) -> str:
     from qiskit import qasm2
-    return run_in_worker(lambda: qasm2.dumps(sample_circuit(kind, n)))
+    return run_in_worker(lambda: qasm2.dumps(sample_circuit(kind, n, **dict(options))))
 
 
 st.title("Gợi ý backend IBM cho một mạch lượng tử")
@@ -35,9 +35,23 @@ with st.sidebar:
     st.header("Mạch đầu vào")
     source = st.radio("Nguồn", ["Mạch mẫu", "Dán OpenQASM"], horizontal=True)
     if source == "Mạch mẫu":
-        kind = st.selectbox("Loại", ["GHZ", "QFT", "Random"])
+        kind = st.selectbox("Loại", list(SAMPLE_KINDS))
         n = st.slider("Số qubit", 3, 5, 4)
-        qasm = sample_qasm(kind, n)
+        options = {}
+        if kind == "Bernstein-Vazirani":
+            options["secret"] = st.text_input(f"Chuỗi bí mật ({n - 1} bit, mạch dùng thêm 1 qubit phụ)",
+                                              value=default_bv_secret(n), key=f"bv_secret_{n}")
+        elif kind == "QAOA":
+            options["graph"] = st.selectbox("Đồ thị MaxCut", ["ring", "line"])
+            options["p"] = st.selectbox("Số lớp p", [1, 2, 3])
+        if kind not in TRAINED_KINDS:
+            st.caption("Họ mạch này không có trong 42 mạch huấn luyện Model C (GHZ/QFT/Random): "
+                       "kết quả là ngoại suy, nên đối chiếu Aer.")
+        try:
+            qasm = sample_qasm(kind, n, tuple(sorted(options.items())))
+        except CircuitError as exc:
+            st.error(str(exc))
+            st.stop()
         st.code(qasm, language="text")
     else:
         qasm = st.text_area("OpenQASM 2.0 / 3.0 (tối đa 5 qubit)", height=300,
@@ -90,7 +104,8 @@ if run:
         st.markdown(
             "- Nhãn huấn luyện đến từ mô phỏng Aer; thiết bị tổng hợp chỉ có nhiễu depolarizing, nên **không có "
             "drift, crosstalk hay relaxation thật**; chưa kiểm chứng trên phần cứng.\n"
-            "- Mô hình học trên 42 mạch GHZ/QFT/Random 3–5 qubit; mạch ngoài vùng này bị cảnh báo.\n"
+            "- Mô hình học trên 42 mạch GHZ/QFT/Random 3–5 qubit; mạch ngoài vùng này bị cảnh báo. Bernstein–Vazirani "
+            "và QAOA có trong ground truth M3 nhưng không có trong dữ liệu huấn luyện, nên là ngoại suy.\n"
             "- Mức tin cậy là tín hiệu thực nghiệm (phiếu cây, đồng thuận, vùng huấn luyện), không phải xác "
             "suất đã hiệu chỉnh; bảng độ tin cậy lịch sử chỉ dựa trên 42 mạch.")
 else:

@@ -91,7 +91,25 @@ def parse_circuit(text: str):
     raise CircuitError("Không đọc được OpenQASM 2/3: " + " | ".join(errors))
 
 
-def sample_circuit(kind: str, n: int, seed: int = 42):
+SAMPLE_KINDS = ("GHZ", "QFT", "Random", "Bernstein-Vazirani", "QAOA")
+# Circuit families the benchmark (and so Model C) was trained on; the others are extrapolation.
+TRAINED_KINDS = ("GHZ", "QFT", "Random")
+# Same secrets as src/circuits/dataset.py (BV_CONFIGS), keyed by total qubits (inputs + 1 ancilla).
+DEFAULT_BV_SECRET = {2: "1", 3: "10", 4: "101", 5: "1011"}
+
+
+def default_bv_secret(n: int) -> str:
+    return DEFAULT_BV_SECRET.get(n, "1" * (n - 1))
+
+
+def sample_circuit(kind: str, n: int, seed: int = 42, *, secret: str | None = None,
+                   p: int = 1, graph: str = "ring"):
+    """A sample circuit with ``n`` qubits in total.
+
+    Bernstein-Vazirani: ``n - 1`` input qubits plus one ancilla, hidden string ``secret``
+    (default as in the M1 dataset). QAOA: MaxCut on a ``graph`` ("ring" or "line") with ``p``
+    layers and the fixed angles of src/benchmark/additional_circuits.py.
+    """
     from src.circuits.ghz import create_ghz
     from src.circuits.qft import create_qft
     from src.circuits.random_circuit import create_random_circuit
@@ -101,6 +119,18 @@ def sample_circuit(kind: str, n: int, seed: int = 42):
         return validate_circuit(create_qft(n))
     if kind == "Random":
         return validate_circuit(create_random_circuit(n, 5, seed))
+    if kind == "Bernstein-Vazirani":
+        from src.benchmark.additional_circuits import build_bernstein_vazirani
+        secret = default_bv_secret(n) if secret is None else secret.strip()
+        if len(secret) != n - 1 or any(bit not in "01" for bit in secret):
+            raise CircuitError(f"Chuỗi bí mật phải gồm đúng {n - 1} ký tự 0/1 (mạch {n} qubit = "
+                               f"{n - 1} qubit đầu vào + 1 qubit phụ).")
+        return validate_circuit(build_bernstein_vazirani(n - 1, secret))
+    if kind == "QAOA":
+        from src.benchmark.additional_circuits import build_qaoa_maxcut
+        if graph not in ("ring", "line") or p not in (1, 2, 3):
+            raise CircuitError("QAOA cần đồ thị ring hoặc line và số lớp p từ 1 đến 3.")
+        return validate_circuit(build_qaoa_maxcut(n, p, graph))
     raise CircuitError(f"Mạch mẫu không hợp lệ: {kind}")
 
 

@@ -302,9 +302,16 @@ LSTM/Transformer của nhóm cho kết quả thấp hơn trên Test A (−0,134 
 
 ### 7.1. Chức năng
 
-- **Đầu vào:** mạch mẫu (GHZ, QFT, Random; 2–5 qubit) hoặc dán OpenQASM 2/3. Phép đo ở
-  cuối mạch được bỏ trước khi tính. Mạch dưới 2 hoặc trên 5 qubit, mạch rỗng, mạch có đo
-  giữa mạch / reset / cổng có điều kiện bị từ chối kèm thông báo tiếng Việt.
+- **Đầu vào:** mạch mẫu 3–5 qubit hoặc dán OpenQASM 2/3 (2–5 qubit). Phép đo ở cuối mạch
+  được bỏ trước khi tính. Mạch dưới 2 hoặc trên 5 qubit, mạch rỗng, mạch có đo giữa mạch /
+  reset / cổng có điều kiện bị từ chối kèm thông báo tiếng Việt.
+- **Mạch mẫu:** GHZ, QFT, Random và, từ 23/12/2026, hai họ thuật toán của bộ mạch M1:
+  - **Bernstein–Vazirani:** n − 1 qubit đầu vào + 1 qubit phụ; người dùng nhập chuỗi bí mật
+    n − 1 bit (mặc định như `BV_CONFIGS`: 10, 101, 1011).
+  - **QAOA MaxCut:** đồ thị ring hoặc line, số lớp p từ 1 đến 3, góc cố định như
+    `src/benchmark/additional_circuits.py`.
+  Hai họ này không có trong 42 mạch huấn luyện Model C, nên kết quả là ngoại suy; app ghi chú
+  điều này và khuyên đối chiếu Aer.
 - **Xử lý:** transpile mạch cho từng backend (optimization level 1, seed 42), tạo đúng hàng
   đặc trưng như `build_feature_table`, rồi dự đoán bằng Model C huấn luyện trên toàn bộ 1.176 cặp.
 - **Đầu ra:** backend khuyến nghị, mức tin cậy, bảng và biểu đồ xếp hạng 4 backend (fidelity
@@ -352,7 +359,8 @@ thì ngược lại (28% và 61%), tức tín hiệu cũ làm sai lệch mức t
   Streamlit, nên mọi thao tác Qiskit chạy qua một luồng worker cố định (`run_in_worker`).
   Bộ đọc OpenQASM 2 không nhận `sx`, `cp`, `cu`, `rzz`, nên đã bật
   `qasm2.LEGACY_CUSTOM_INSTRUCTIONS`.
-- 15 test mới trong `tests/test_model_c.py` và `tests/test_recommender.py`.
+- 17 test mới trong `tests/test_model_c.py` và `tests/test_recommender.py` (thêm 2 test cho mạch mẫu
+  Bernstein–Vazirani và QAOA ngày 23/12/2026).
 
 ---
 
